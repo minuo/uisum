@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uisum.com/schemas/asset-meta.v1.json",
+  "title": "AssetBundle meta.json v1",
+  "description": "本地预处理产物随包元数据。服务端逐项校验；必须与产物文件一致，不一致即退回。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "title",
+    "kind",
+    "source",
+    "license",
+    "formats",
+    "units",
+    "geometry",
+    "classification",
+    "previews"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 160
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["3d", "2d"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "origin"],
+      "properties": {
+        "statement": {
+          "type": "string",
+          "minLength": 2,
+          "description": "来源声明，必填，用于溯源与侵权投诉处置"
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["self", "collected"]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement"],
+      "properties": {
+        "statement": {
+          "type": "string",
+          "minLength": 2,
+          "description": "授权声明，必填；采集资源须附可核查的授权依据"
+        },
+        "spdx": {
+          "type": "string",
+          "examples": ["CC0-1.0", "CC-BY-4.0"]
+        },
+        "attribution_required": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "formats": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "file", "software", "software_version"],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": ["stl", "obj", "3mf", "step", "glb", "fbx", "iges", "sldprt", "sldasm", "f3d", "blend", "sat", "dxf", "dwg", "pdf"]
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^sources/[^/]+\\.[A-Za-z0-9]+$"
+          },
+          "software": {
+            "type": "string",
+            "minLength": 1
+          },
+          "software_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "byte_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 52428800
+          }
+        }
+      }
+    },
+    "units": {
+      "type": "string",
+      "enum": ["mm", "cm", "m", "in", "ft", "unitless"]
+    },
+    "geometry": {
+      "description": "3D 必填完整几何参数；2D 允许 null 或图纸参数",
+      "oneOf": [
+        { "$ref": "#/$defs/geometry3d" },
+        { "$ref": "#/$defs/geometry2d" },
+        { "type": "null" }
+      ]
+    },
+    "classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categories", "tags"],
+      "properties": {
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+            "description": "分类 slug 路径，最多两层，须存在于 categories 表"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    "previews": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turntable": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "width", "height", "bytes"],
+            "properties": {
+              "file": { "type": "string", "pattern": "^previews/turntable_[1-4]\\.webp$" },
+              "width": { "type": "integer", "minimum": 400, "maximum": 1600 },
+              "height": { "type": "integer", "minimum": 400, "maximum": 1600 },
+              "bytes": { "type": "integer", "minimum": 1, "maximum": 2097152 }
+            }
+          }
+        },
+        "glb": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "poly_count", "texture_count"],
+          "properties": {
+            "file": { "type": "string", "pattern": "^previews/[a-f0-9]{16}\\.glb$" },
+            "poly_count": { "type": "integer", "minimum": 0, "maximum": 200000 },
+            "texture_count": { "type": "integer", "minimum": 0, "maximum": 8 },
+            "max_texture_size": { "type": "integer", "minimum": 1, "maximum": 2048 }
+          }
+        },
+        "pdf": {
+          "type": "string",
+          "pattern": "^previews/[^/]+\\.pdf$"
+        },
+        "first_page": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "width", "height", "bytes"],
+          "properties": {
+            "file": { "type": "string", "pattern": "^previews/first_page\\.(webp|jpg)$" },
+            "width": { "type": "integer", "minimum": 1, "maximum": 800 },
+            "height": { "type": "integer", "minimum": 1 },
+            "bytes": { "type": "integer", "minimum": 1, "maximum": 153600 }
+          }
+        },
+        "svg": {
+          "type": "string",
+          "pattern": "^previews/[^/]+\\.svg$"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "3d" } }, "required": ["kind"] },
+      "then": {
+        "properties": {
+          "geometry": { "$ref": "#/$defs/geometry3d" },
+          "previews": { "required": ["turntable"] }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "2d" } }, "required": ["kind"] },
+      "then": {
+        "properties": {
+          "previews": { "required": ["pdf", "first_page"] }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "geometry3d": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["poly_count", "bbox", "is_watertight", "is_printable"],
+      "properties": {
+        "poly_count": { "type": "integer", "minimum": 0 },
+        "bbox": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "is_watertight": { "type": "boolean" },
+        "is_printable": { "type": "boolean" }
+      }
+    },
+    "geometry2d": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sheet_size": { "type": "string", "examples": ["A3", "A2", "420x297mm"] },
+        "scale": { "type": "string", "examples": ["1:10"] },
+        "layers": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

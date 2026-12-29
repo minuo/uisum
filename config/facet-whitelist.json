@@ -1,0 +1,9 @@
+{
+  "landing_pages": [
+    { "path": "/formats/step/", "filter": "formats = step" },
+    { "path": "/formats/stl/", "filter": "formats = stl" },
+    { "path": "/formats/dxf/", "filter": "formats = dxf" }
+  ],
+  "category_slugs": ["mechanical", "mechanical/bearings", "electronics/enclosures"],
+  "max_asset_count_for_landing": 5
+}
