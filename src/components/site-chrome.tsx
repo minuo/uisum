@@ -12,6 +12,8 @@ import {
   IconMenu,
   IconSearch,
   IconClose,
+  IconSidebarCollapse,
+  IconSidebarExpand,
 } from "@/components/icons";
 
 export interface SidebarCategory {
@@ -27,9 +29,11 @@ interface SiteChromeProps {
   formatCounts?: Array<{ format: string; count: number }>;
 }
 
+const SIDEBAR_COLLAPSED_KEY = "uisum-front-sidebar-collapsed";
+
 function LogoMark() {
   return (
-    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white shadow-sm shadow-brand/20">
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-white shadow-sm shadow-brand/20">
       <IconCube className="h-5 w-5" />
     </span>
   );
@@ -38,6 +42,29 @@ function LogoMark() {
 export function SiteChrome({ children, navTree = [], formatCounts = [] }: SiteChromeProps) {
   const pathname = usePathname() || "";
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [railHover, setRailHover] = useState(false);
+  const [railFocus, setRailFocus] = useState(false);
+
+  // 挂载后从 localStorage 恢复折叠状态，避免 SSR 首屏水合不一致。
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1") setCollapsed(true);
+    } catch {
+      // 隐私模式禁用 localStorage 时仅使用内存状态
+    }
+  }, []);
+
+  const setSidebarCollapsed = (next: boolean) => {
+    setCollapsed(next);
+    setRailHover(false);
+    setRailFocus(false);
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -73,130 +100,226 @@ export function SiteChrome({ children, navTree = [], formatCounts = [] }: SiteCh
     pathname === `/categories/${slug}/` || pathname.startsWith(`/categories/${slug}/page/`);
   const isFormatActive = (fmt: string) => pathname === `/formats/${fmt}/` || pathname.startsWith(`/formats/${fmt}/`);
 
-  const navItemCls = (active: boolean) =>
-    `flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition ${
-      active ? "bg-brand-soft font-medium text-brand" : "text-[#3c4048] hover:bg-[#f4f5f7] hover:text-ink"
-    }`;
+  const renderSidebar = (desktop: boolean) => {
+    const rail = desktop && collapsed;
+    const showRailExpand = rail && (railHover || railFocus);
+    const navItemCls = (active: boolean) =>
+      `flex items-center rounded-xl text-sm transition ${
+        rail ? "justify-center px-0 py-2.5" : "gap-2.5 px-3 py-2"
+      } ${
+        active ? "bg-brand-soft font-medium text-brand" : "text-[#3c4048] hover:bg-[#f4f5f7] hover:text-ink"
+      }`;
+    const iconCls = rail ? "h-[18px] w-[18px] shrink-0" : "h-4 w-4 shrink-0";
 
-  const sidebarBody = (
-    <div className="flex h-full flex-col bg-white">
-      <div className="flex h-16 shrink-0 items-center justify-between px-5">
-        <a href="/" className="flex items-center gap-2.5">
-          <LogoMark />
-          <span className="leading-tight">
-            <span className="block text-lg font-bold tracking-tight text-ink">UISUM</span>
-            <span className="block text-[11px] text-[#8a9099]">工业图纸与模型库</span>
-          </span>
-        </a>
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(false)}
-          className="rounded-lg p-1.5 text-[#6b7280] hover:bg-slate-100 lg:hidden"
-          aria-label="关闭导航菜单"
-        >
-          <IconClose className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-3 pb-4">
-        <div className="space-y-0.5">
-          <a href="/" className={navItemCls(pathname === "/" && !pathname.startsWith("/admin"))}>
-            <IconCompass className="h-4 w-4 shrink-0" />
-            <span>发现精选</span>
-          </a>
-          <a href="/categories/mechanical/" className={navItemCls(false)}>
-            <IconGrid className="h-4 w-4 shrink-0" />
-            <span className="flex-1">全部分类</span>
-            <IconChevronRight className="h-3.5 w-3.5 text-slate-300" />
-          </a>
-        </div>
-
-        <div>
-          <p className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-[#9ca3af]">文件格式</p>
-          <div className="space-y-0.5">
-            {sidebarFormats.map((fmt) => {
-              const cnt = fmtCountMap.get(fmt) ?? 0;
-              return (
-                <a key={fmt} href={`/formats/${fmt}/`} className={navItemCls(isFormatActive(fmt))}>
-                  {fmt === "stl" ? <IconCube className="h-4 w-4 shrink-0" /> : <IconFile className="h-4 w-4 shrink-0" />}
-                  <span className="flex-1 uppercase">{fmt}</span>
-                  {cnt > 0 && <span className="text-xs font-normal text-[#9ca3af]">{cnt}</span>}
-                </a>
-              );
-            })}
+    return (
+      <div className="flex h-full flex-col bg-white">
+        {rail ? (
+          <div
+            className="flex h-16 shrink-0 items-center justify-center"
+            onFocus={() => setRailFocus(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRailFocus(false);
+            }}
+          >
+            {showRailExpand ? (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                aria-label="展开侧边栏"
+                title="展开侧边栏"
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-soft text-brand transition hover:bg-brand hover:text-white"
+              >
+                <IconSidebarExpand className="h-5 w-5" />
+              </button>
+            ) : (
+              <a
+                href="/"
+                aria-label="UISUM 首页"
+                title="UISUM 工业图纸与模型库"
+                className="flex h-9 w-9 items-center justify-center rounded-xl"
+              >
+                <LogoMark />
+              </a>
+            )}
           </div>
+        ) : (
+          <div className="flex h-16 shrink-0 items-center justify-between px-5">
+            <a href="/" className="flex items-center gap-2.5">
+              <LogoMark />
+              <span className="leading-tight">
+                <span className="block text-lg font-bold tracking-tight text-ink">UISUM</span>
+                <span className="block text-[11px] text-[#8a9099]">工业图纸与模型库</span>
+              </span>
+            </a>
+            {desktop ? (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label="收起侧边栏"
+                title="收起侧边栏"
+                className="rounded-lg p-1.5 text-[#6b7280] transition hover:bg-slate-100 hover:text-ink"
+              >
+                <IconSidebarCollapse className="h-[18px] w-[18px]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="rounded-lg p-1.5 text-[#6b7280] hover:bg-slate-100"
+                aria-label="关闭导航菜单"
+              >
+                <IconClose className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className={`no-scrollbar flex-1 overflow-y-auto pb-4 ${rail ? "space-y-3 px-2.5" : "space-y-5 px-3"}`}>
+          <div className="space-y-0.5">
+            <a
+              href="/"
+              title={rail ? "发现精选" : undefined}
+              aria-label={rail ? "发现精选" : undefined}
+              className={navItemCls(pathname === "/" && !pathname.startsWith("/admin"))}
+            >
+              <IconCompass className={iconCls} />
+              {!rail && <span>发现精选</span>}
+            </a>
+            <a
+              href="/categories/mechanical/"
+              title={rail ? "全部分类" : undefined}
+              aria-label={rail ? "全部分类" : undefined}
+              className={navItemCls(false)}
+            >
+              <IconGrid className={iconCls} />
+              {!rail && (
+                <>
+                  <span className="flex-1">全部分类</span>
+                  <IconChevronRight className="h-3.5 w-3.5 text-slate-300" />
+                </>
+              )}
+            </a>
+          </div>
+
+          <div>
+            {rail ? (
+              <div className="mx-2 mb-2 border-t border-[#eef0f2]" />
+            ) : (
+              <p className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-[#9ca3af]">文件格式</p>
+            )}
+            <div className="space-y-0.5">
+              {sidebarFormats.map((fmt) => {
+                const cnt = fmtCountMap.get(fmt) ?? 0;
+                const label = fmt.toUpperCase();
+                return (
+                  <a
+                    key={fmt}
+                    href={`/formats/${fmt}/`}
+                    title={rail ? `${label}${cnt > 0 ? `（${cnt}）` : ""}` : undefined}
+                    aria-label={rail ? `格式 ${label}` : undefined}
+                    className={navItemCls(isFormatActive(fmt))}
+                  >
+                    {fmt === "stl" ? <IconCube className={iconCls} /> : <IconFile className={iconCls} />}
+                    {!rail && (
+                      <>
+                        <span className="flex-1 uppercase">{fmt}</span>
+                        {cnt > 0 && <span className="text-xs font-normal text-[#9ca3af]">{cnt}</span>}
+                      </>
+                    )}
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+
+          {navTree.length > 0 && (
+            <nav aria-label={rail ? undefined : "侧边分类导航"} className={rail ? "space-y-0.5" : "space-y-2.5"}>
+              {rail && <div className="mx-2 mb-2 border-t border-[#eef0f2]" />}
+              {navTree.map((root) => (
+                <div key={root.slug}>
+                  {!rail && <p className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-[#9ca3af]">模型分类</p>}
+                  <a
+                    href={`/categories/${root.slug}/`}
+                    title={rail ? `${root.name}（${root.count}）` : undefined}
+                    aria-label={rail ? `分类 ${root.name}` : undefined}
+                    className={`${navItemCls(isCategoryActive(root.slug))} ${rail ? "" : "font-medium"}`}
+                  >
+                    <CategoryIcon slug={root.slug} className={iconCls} />
+                    {!rail && (
+                      <>
+                        <span className="flex-1">{root.name}</span>
+                        <span className="text-xs font-normal text-[#9ca3af]">{root.count}</span>
+                      </>
+                    )}
+                  </a>
+                  {!rail && root.children.length > 0 && (
+                    <div className="mt-0.5 space-y-0.5">
+                      {root.children.map((child) => {
+                        const active = isCategoryActive(child.slug);
+                        return (
+                          <a
+                            key={child.slug}
+                            href={`/categories/${child.slug}/`}
+                            className={`flex items-center gap-2.5 rounded-xl py-1.5 pl-6 pr-3 text-[13px] transition ${
+                              active
+                                ? "bg-brand-soft font-medium text-brand"
+                                : child.count > 0
+                                  ? "text-[#4b5563] hover:bg-[#f4f5f7] hover:text-ink"
+                                  : "text-[#9ca3af] hover:bg-[#f4f5f7] hover:text-[#4b5563]"
+                            }`}
+                          >
+                            <CategoryIcon slug={child.slug} className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                            <span className="flex-1 truncate" title={child.name}>{child.name}</span>
+                            <span className={`text-xs ${active ? "text-brand/80" : "text-[#a5abb5]"}`}>{child.count}</span>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </nav>
+          )}
         </div>
 
-        {navTree.length > 0 && (
-          <nav aria-label="侧边分类导航" className="space-y-2.5">
-            {navTree.map((root) => (
-              <div key={root.slug}>
-                <p className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-[#9ca3af]">模型分类</p>
-                <a
-                  href={`/categories/${root.slug}/`}
-                  className={`${navItemCls(isCategoryActive(root.slug))} font-medium`}
-                >
-                  <CategoryIcon slug={root.slug} className="h-4 w-4 shrink-0" />
-                  <span className="flex-1">{root.name}</span>
-                  <span className="text-xs font-normal text-[#9ca3af]">{root.count}</span>
-                </a>
-                {root.children.length > 0 && (
-                  <div className="mt-0.5 space-y-0.5">
-                    {root.children.map((child) => {
-                      const active = isCategoryActive(child.slug);
-                      return (
-                        <a
-                          key={child.slug}
-                          href={`/categories/${child.slug}/`}
-                          className={`flex items-center gap-2.5 rounded-xl py-1.5 pl-6 pr-3 text-[13px] transition ${
-                            active
-                              ? "bg-brand-soft font-medium text-brand"
-                              : child.count > 0
-                                ? "text-[#4b5563] hover:bg-[#f4f5f7] hover:text-ink"
-                                : "text-[#9ca3af] hover:bg-[#f4f5f7] hover:text-[#4b5563]"
-                          }`}
-                        >
-                          <CategoryIcon slug={child.slug} className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                          <span className="flex-1 truncate" title={child.name}>{child.name}</span>
-                          <span className={`text-xs ${active ? "text-brand/80" : "text-[#a5abb5]"}`}>{child.count}</span>
-                        </a>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ))}
-          </nav>
+        {!rail && (
+          <div className="shrink-0 border-t border-[#f0f1f3] px-5 py-3 text-xs text-[#6b7280]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+              <a href="/legal/license/" className="hover:text-brand">授权声明</a>
+              <a href="/legal/takedown/" className="hover:text-brand">侵权投诉</a>
+              <a href="/admin/" className="hover:text-brand">管理后台</a>
+            </div>
+            <p className="mt-2 text-[11px] text-[#a5abb5]">免费 · 免登录 · 工程师友好</p>
+          </div>
         )}
       </div>
-
-      <div className="shrink-0 border-t border-[#f0f1f3] px-5 py-3 text-xs text-[#6b7280]">
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          <a href="/legal/license/" className="hover:text-brand">授权声明</a>
-          <a href="/legal/takedown/" className="hover:text-brand">侵权投诉</a>
-          <a href="/admin/" className="hover:text-brand">管理后台</a>
-        </div>
-        <p className="mt-2 text-[11px] text-[#a5abb5]">免费 · 免登录 · 工程师友好</p>
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="min-h-screen bg-white text-ink">
-      {/* 桌面固定左侧栏 */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[228px] border-r border-[#eceef0] lg:block">
-        {sidebarBody}
+      {/* 桌面固定左侧栏（支持折叠为 72px 图标栏） */}
+      <aside
+        data-collapsed={collapsed ? "true" : "false"}
+        aria-label="桌面左侧导航栏"
+        onMouseEnter={() => { if (collapsed) setRailHover(true); }}
+        onMouseLeave={() => setRailHover(false)}
+        className={`fixed inset-y-0 left-0 z-40 hidden border-r border-[#eceef0] transition-[width] duration-200 ease-out lg:block ${
+          collapsed ? "w-[72px]" : "w-[228px]"
+        }`}
+      >
+        {renderSidebar(true)}
       </aside>
 
-      {/* 移动端抽屉菜单 */}
+      {/* 移动端抽屉菜单（始终保持完整展开形态，不受桌面折叠影响） */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="移动端导航菜单">
           <div className="absolute inset-0 bg-black/35 backdrop-blur-[1px]" onClick={() => setDrawerOpen(false)} />
-          <div className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] shadow-2xl">{sidebarBody}</div>
+          <div className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] shadow-2xl">{renderSidebar(false)}</div>
         </div>
       )}
 
-      <div className="flex min-h-screen flex-col lg:pl-[228px]">
+      <div className={`flex min-h-screen flex-col transition-[padding] duration-200 ease-out ${collapsed ? "lg:pl-[72px]" : "lg:pl-[228px]"}`}>
         <header className="sticky top-0 z-30 border-b border-[#f0f1f3] bg-white/92 backdrop-blur-md">
           <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
             <button

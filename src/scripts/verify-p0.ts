@@ -748,6 +748,10 @@ async function main() {
       "前台采用左侧固定分类导航 + 顶栏胶囊搜索框外壳",
     );
     assert(
+      shellHomeHtml.includes('aria-label="收起侧边栏"') && shellHomeHtml.includes('data-collapsed="false"') && shellHomeHtml.includes("lg:pl-[228px]"),
+      "前台桌面侧边栏带右上角收起按钮，SSR 默认展开为 228px（客户端可折叠为 72px 图标栏）",
+    );
+    assert(
       detailRelatedHtml.includes('aria-label="查看第 2 张预览图"') && detailRelatedHtml.includes("累计下载"),
       "详情页渲染多视角缩略图画廊与右侧累计下载指标",
     );

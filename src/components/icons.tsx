@@ -94,6 +94,26 @@ export function IconClose(props: IconProps) {
   );
 }
 
+export function IconSidebarCollapse(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+      <path d="m15.5 9.5-2.5 2.5 2.5 2.5" />
+    </Base>
+  );
+}
+
+export function IconSidebarExpand(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+      <path d="m13.5 9.5 2.5 2.5-2.5 2.5" />
+    </Base>
+  );
+}
+
 export function IconChevronRight(props: IconProps) {
   return (
     <Base {...props}>
