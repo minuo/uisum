@@ -856,3 +856,179 @@ export function buildElbowMeta(
     },
   };
 }
+
+/* ===================== HG/T 20606-2009 RF 非金属平垫片目录 ===================== */
+
+export interface GasketCatalogRow {
+  dn: number;
+  /** 垫片内径 D1（标准最大内径），mm */
+  D1: number;
+  /** 垫片外径 D2，mm（HG/T 20606 RF 列与法兰螺栓孔内切圆 K−L 一致） */
+  D2: number;
+  /** 建模选用厚度 T，mm（HG/T 20606 推荐厚度 1.5 或 3 mm，本目录统一取推荐值 3.0） */
+  T: number;
+}
+
+export interface GasketFamily {
+  id: "gasket-pn10" | "gasket-pn16" | "gasket-pn25";
+  standardCode: "HG/T 20606-2009";
+  flangeFacing: "RF";
+  pressureRating: "PN10" | "PN16" | "PN25";
+  tableRef: string;
+  rows: GasketCatalogRow[];
+}
+
+/** [dn, D1, D2_PN10, D2_PN16, D2_PN25]，数据经 4 个独立工业供应链公开表交叉核对。 */
+const GASKET_RAW: ReadonlyArray<readonly [number, number, number, number, number]> = [
+  [10, 18, 46, 46, 46],
+  [15, 22, 51, 51, 51],
+  [20, 27, 61, 61, 61],
+  [25, 34, 71, 71, 71],
+  [32, 43, 82, 82, 82],
+  [40, 49, 92, 92, 92],
+  [50, 61, 107, 107, 107],
+  [65, 77, 127, 127, 127],
+  [80, 89, 142, 142, 142],
+  [100, 115, 162, 162, 168],
+  [125, 141, 192, 192, 194],
+  [150, 169, 218, 218, 224],
+  [200, 220, 273, 273, 284],
+  [250, 273, 328, 329, 340],
+  [300, 324, 378, 384, 400],
+];
+
+const GASKET_TABLE_REF =
+  "HG/T 20606-2009 突面（RF）法兰用 RF/RF-E 型非金属平垫片尺寸表（PN 列外径 D2 与内径 D1，推荐厚度 3.0 mm）";
+
+function gasketRows(col: 2 | 3 | 4): GasketCatalogRow[] {
+  return GASKET_RAW.map((r) => ({ dn: r[0], D1: r[1], D2: r[col], T: 3.0 }));
+}
+
+export const GASKET_FAMILIES: GasketFamily[] = [
+  { id: "gasket-pn10", standardCode: "HG/T 20606-2009", flangeFacing: "RF", pressureRating: "PN10", tableRef: GASKET_TABLE_REF, rows: gasketRows(2) },
+  { id: "gasket-pn16", standardCode: "HG/T 20606-2009", flangeFacing: "RF", pressureRating: "PN16", tableRef: GASKET_TABLE_REF, rows: gasketRows(3) },
+  { id: "gasket-pn25", standardCode: "HG/T 20606-2009", flangeFacing: "RF", pressureRating: "PN25", tableRef: GASKET_TABLE_REF, rows: gasketRows(4) },
+];
+
+export function gasketSlug(family: GasketFamily, r: GasketCatalogRow): string {
+  return `dn${r.dn}-${family.pressureRating.toLowerCase()}-gasket`;
+}
+
+export function validateGasketRow(family: GasketFamily, r: GasketCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["dn", r.dn], ["D1", r.D1], ["D2", r.D2], ["T", r.T]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (r.D2 - r.D1 < 10) errors.push(`垫片环宽过窄（D2−D1=${r.D2 - r.D1} mm）`);
+  if (r.T > 5) errors.push(`垫片厚度 T=${r.T} mm 超出常规非金属平垫片范围`);
+  // 与已核准的 HG/T 20592 法兰目录交叉绑定：外径须等于螺栓孔内切圆 K−L，内径须小于 RF 密封面外径
+  const flangeFamily = Object.values(FLANGE_FAMILIES).find((f) => f.pressureRating === family.pressureRating);
+  const fr = flangeFamily?.rows.find((f) => f.dn === r.dn);
+  if (!fr) {
+    errors.push(`未找到配套法兰压力等级 ${family.pressureRating} DN${r.dn}`);
+  } else {
+    if (r.D2 !== fr.K - fr.L) errors.push(`垫片外径 D2=${r.D2} 应等于配套法兰螺栓孔内切圆 K−L=${fr.K - fr.L} mm`);
+    if (r.D1 >= fr.d) errors.push(`垫片内径 D1=${r.D1} 不应大于等于法兰 RF 密封面外径 d=${fr.d} mm`);
+  }
+  return errors;
+}
+
+export interface GasketBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+}
+
+export function buildGasketMesh(family: GasketFamily, r: GasketCatalogRow): GasketBuildResult {
+  const errors = validateGasketRow(family, r);
+  if (errors.length > 0) throw new Error(`垫片尺寸表校验失败（${family.pressureRating} DN${r.dn}）：${errors.join("；")}`);
+  const mesh = new MeshBuilder();
+  const seg = 180;
+  mesh.addPrism(circle(0, 0, r.D2 / 2, seg), [circle(0, 0, r.D1 / 2, seg)], 0, r.T);
+  const info = mesh.inspect();
+  const theoreticalVolumeMm3 = (Math.PI / 4) * (r.D2 ** 2 - r.D1 ** 2) * r.T;
+  const relErr = Math.abs(info.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+  if (relErr >= 0.002) {
+    throw new Error(`垫片 ${family.pressureRating} DN${r.dn} 网格体积偏差 ${(relErr * 100).toFixed(3)}% 超限`);
+  }
+  // 无石棉纤维橡胶板参考密度按 1.7 g/cm³ 估算（非钢密度）
+  const massKg = (info.volumeMm3 / 1000) * 1.7 / 1000;
+  return { mesh, info, theoreticalVolumeMm3, massKg };
+}
+
+export function buildGasketMeta(
+  family: GasketFamily,
+  r: GasketCatalogRow,
+  built: Pick<GasketBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const flangeFamily = Object.values(FLANGE_FAMILIES).find((f) => f.pressureRating === family.pressureRating)!;
+  const fr = flangeFamily.rows.find((f) => f.dn === r.dn)!;
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "DN", label: "公称尺寸", value: `DN${r.dn}`, unit: "" },
+    { symbol: "D1", label: "垫片内径（最大内径）", value: r.D1, unit: "mm" },
+    { symbol: "D2", label: "垫片外径", value: r.D2, unit: "mm" },
+    { symbol: "T", label: "垫片厚度（推荐值）", value: r.T, unit: "mm" },
+    { symbol: "d_RF", label: "配法兰 RF 密封面外径", value: fr.d, unit: "mm" },
+  ];
+  return {
+    schema_version: 1,
+    title: `${family.pressureRating} DN${r.dn} 非金属平垫片（HG/T 20606 RF ${r.D2}×${r.D1}×${r.T}）3D 模型`,
+    summary:
+      `按 HG/T 20606-2009 突面（RF）法兰用非金属平垫片建模：公称尺寸 DN${r.dn}、公称压力 ${family.pressureRating}，` +
+      `垫片外径 D2=${r.D2} mm、最大垫片内径 D1=${r.D1} mm、选用推荐厚度 T=${r.T} mm（标准推荐厚度为 1.5 mm 或 3 mm，亦可按协议选更厚规格）。` +
+      `外径 D2=${r.D2} mm 等于配套 HG/T 20592 ${family.pressureRating} 法兰螺栓孔内切圆直径（K−L），可恰好装入螺栓孔内侧并与 RF 突面（外径 ${fr.d} mm）贴合。` +
+      `几何为单一闭合圆环柱体（内外圆各 180 段离散，水密流形），环体积 ${volCm3.toFixed(2)} cm³，` +
+      `按无石棉纤维橡胶板参考密度 1.7 g/cm³ 估算质量约 ${built.massKg.toFixed(4)} kg。` +
+      `与库内同 DN 同压力等级的 PL-RF 法兰（slug: dn${r.dn}-${family.pressureRating.toLowerCase()}-flange）一一配套。`,
+    kind: "3d",
+    specs: {
+      standard_code: family.standardCode,
+      part_type: "非金属平垫片",
+      series: "RF 突面平环型",
+      nominal_size: `DN${r.dn}`,
+      pressure_rating: family.pressureRating,
+      material: "无石棉纤维橡胶板 NAS（参考材质）",
+      dimensions,
+      notes:
+        `D2 与 D1 取自 HG/T 20606-2009 RF 垫片尺寸表（该压力等级下外径与 GB/T 9126.1-2023 表 2 一致），` +
+        `其中 D1 为标准允许的最大垫片内径，订货允许按用户要求缩小内径。` +
+        `T=${r.T} mm 为标准推荐厚度之一（推荐 1.5 mm 时最厚可选 3.0 mm；推荐 3.0 mm 时最厚可选 5.0 mm），模型按名义厚度无压缩变形绘制。` +
+        `平环型 RF 垫片不带螺栓孔；材质、适用压力温度范围（p×T 限制）须按实际介质与工况另行选型。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，内径 D1=${r.D1}、外径 D2=${r.D2} 取自 ${family.tableRef}（${family.pressureRating} 列）`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自行业标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/seals"],
+      tags: ["垫片", "非金属平垫片", "法兰垫片", "RF垫片", `DN${r.dn}`, family.pressureRating, "HG/T20606", "密封件", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}

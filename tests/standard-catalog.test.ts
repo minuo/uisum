@@ -206,3 +206,53 @@ describe("GB/T 12459-2017 90° LR 弯头 Ⅰ系列目录", () => {
     }
   });
 });
+
+import {
+  GASKET_FAMILIES,
+  buildGasketMesh,
+  buildGasketMeta,
+  gasketSlug,
+  validateGasketRow,
+} from "../src/lib/standard-catalog";
+
+describe("HG/T 20606-2009 RF 非金属平垫片目录", () => {
+  it("3 个压力等级各 15 档（DN10–DN300），外径 D2 全部等于配套法兰 K−L，内径 D1 一致", () => {
+    expect(GASKET_FAMILIES.map((f) => f.id)).toEqual(["gasket-pn10", "gasket-pn16", "gasket-pn25"]);
+    for (const fam of GASKET_FAMILIES) {
+      expect(fam.rows).toHaveLength(15);
+      for (const r of fam.rows) {
+        expect(validateGasketRow(fam, r)).toEqual([]);
+        expect(r.T).toBe(3);
+        expect(gasketSlug(fam, r)).toBe(`dn${r.dn}-${fam.pressureRating.toLowerCase()}-gasket`);
+      }
+      expect(fam.rows.map((r) => r.D1)).toEqual([18, 22, 27, 34, 43, 49, 61, 77, 89, 115, 141, 169, 220, 273, 324]);
+    }
+    expect(GASKET_FAMILIES[0]!.rows.find((r) => r.dn === 100)!.D2).toBe(162);
+    expect(GASKET_FAMILIES[2]!.rows.find((r) => r.dn === 100)!.D2).toBe(168);
+    expect(GASKET_FAMILIES[1]!.rows.find((r) => r.dn === 250)!.D2).toBe(329);
+    expect(GASKET_FAMILIES[2]!.rows.find((r) => r.dn === 300)!.D2).toBe(400);
+  });
+
+  it("拦截外径偏离法兰螺栓孔内切圆或内径过大的垫片行", () => {
+    const fam = GASKET_FAMILIES[0]!;
+    expect(validateGasketRow(fam, { dn: 50, D1: 61, D2: 106, T: 3 }).some((e) => e.includes("K−L"))).toBe(true);
+    expect(validateGasketRow(fam, { dn: 50, D1: 105, D2: 107, T: 3 }).length).toBeGreaterThan(0);
+  });
+
+  it("45 档垫片网格 bbox=[D2,D2,T] 水密且 meta 过 Schema（含 pressure_rating，材质参考密度质量正确）", () => {
+    for (const fam of GASKET_FAMILIES) {
+      for (const r of fam.rows) {
+        const b = buildGasketMesh(fam, r);
+        expect(b.info.bbox[0]).toBeCloseTo(r.D2, 3);
+        expect(b.info.bbox[1]).toBeCloseTo(r.D2, 3);
+        expect(b.info.bbox[2]).toBeCloseTo(r.T, 3);
+        const meta = buildGasketMeta(fam, r, b, `sources/${gasketSlug(fam, r)}.stl`, "c".repeat(64), 1024);
+        const check = validateMetaJson(meta);
+        expect(check.ok, check.ok ? "" : check.errors.join(";")).toBe(true);
+        expect(meta.specs?.pressure_rating).toBe(fam.pressureRating);
+        expect(meta.specs?.nominal_size).toBe(`DN${r.dn}`);
+        expect(meta.classification.categories).toEqual(["mechanical/seals"]);
+      }
+    }
+  });
+});

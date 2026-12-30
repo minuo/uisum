@@ -24,10 +24,12 @@ import {
   BEARING_GB276_ROWS,
   ELBOW_GB12459_ROWS,
   FLANGE_FAMILIES,
+  GASKET_FAMILIES,
   NUT_GB6170_ROWS,
   bearingSlug,
   elbowSlug,
   flangeSlug,
+  gasketSlug,
   nutSlug,
 } from "../lib/standard-catalog";
 
@@ -490,6 +492,26 @@ async function main() {
     assert(bearingCatHtml.includes("/assets/gb276-6204-deep-groove-bearing/") && bearingCatHtml.includes("/assets/gb276-6210-deep-groove-bearing/"), "轴承分类页展示目录化深沟球轴承 6204 与 6210");
     const fittingCatHtml = await (await fetchRaw("/categories/mechanical/fittings/")).text();
     assert(fittingCatHtml.includes("/assets/dn15-lr90-elbow/") && fittingCatHtml.includes("/assets/dn200-lr90-elbow/"), "管件分类页单页展示扩充后的 DN15 与 DN200 弯头");
+
+    // R2-D：HG/T 20606-2009 RF 非金属平垫片 PN10/16/25 各 15 档（与法兰 K−L 一一配套，填充 seals 空分类）
+    const gasketJobs = GASKET_FAMILIES.flatMap((fam) => fam.rows.map((r) => ({ fam, r, slug: gasketSlug(fam, r) })));
+    const gasketsDb = await prisma.asset.findMany({ where: { slug: { in: gasketJobs.map((j) => j.slug) }, status: "published" }, select: { slug: true, meta: true } });
+    const gBySlug = new Map(gasketsDb.map((r) => [r.slug, r.meta as CatalogMeta]));
+    const gBad: string[] = [];
+    for (const { fam, r, slug: gs } of gasketJobs) {
+      const m = gBySlug.get(gs);
+      if (!m || m.geometry?.bbox?.[0] !== r.D2 || m.geometry?.bbox?.[1] !== r.D2 || m.geometry?.bbox?.[2] !== r.T || m.specs?.nominal_size !== `DN${r.dn}` || m.specs?.pressure_rating !== fam.pressureRating || m.specs?.standard_code !== "HG/T 20606-2009") {
+        gBad.push(`${gs}:${JSON.stringify(m?.geometry?.bbox)}`);
+      }
+    }
+    assertEqual(gBad.length, 0, `HG/T 20606 RF 非金属平垫片 3×15 共 45 档全部 published，bbox 外径/厚度与压力等级 specs 准确${gBad.length ? "（" + gBad.join(";") + "）" : ""}`);
+    const gasketPn25Search = await apiSearch("DN100 PN25 垫片");
+    assert(gasketPn25Search.items.some((i) => i.slug === "dn100-pn25-gasket") && !gasketPn25Search.items.some((i) => i.slug === "dn100-pn16-gasket" || i.slug === "dn100-pn25-flange"), "多词「DN100 PN25 垫片」精确命中 PN25 垫片而不混入 PN16 垫片或法兰");
+    const gasketUnorderedSearch = await apiSearch("垫片 PN16 DN50");
+    assert(gasketUnorderedSearch.items.some((i) => i.slug === "dn50-pn16-gasket") && !gasketUnorderedSearch.items.some((i) => i.slug === "dn50-pn10-gasket"), "多词乱序「垫片 PN16 DN50」命中 DN50 PN16 垫片而不混入 PN10 垫片");
+    const gasketDetailHtml = await (await fetchRaw("/assets/dn50-pn16-gasket/")).text();
+    const gasketTablePart = gasketDetailHtml.split('data-testid="dimension-table"')[1]?.split("</table>")[0] ?? "";
+    assert(gasketDetailHtml.includes('data-testid="engineering-specs"') && gasketDetailHtml.includes("HG/T 20606-2009") && gasketTablePart.includes("107 mm") && gasketTablePart.includes("61 mm"), "DN50 PN16 垫片详情页展示工程规格区与尺寸表 D2=107 / D1=61");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -865,6 +887,12 @@ async function main() {
     const flangePage2Html = await flangePage2.text();
     assert(flangePage2.status === 200 && flangePage2Html.includes("/assets/") && flangePage2Html.includes("page/2"), "法兰超过 24 个单页容量后 /page/2/ 返回 200 并展示分页导航");
     assertEqual((await fetchRaw(`/categories/mechanical/flanges/page/${Math.ceil(flangeTotal / 24) + 1}/`)).status, 404, "按当前真实法兰总数计算的超页页码返回 404");
+    const sealTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/seals" } } } } });
+    assert(sealTotal >= 45, `密封件与垫片分类由空分类充实至目录规模（当前 ${sealTotal} 个 ≥ 45）`);
+    const sealPage2 = await fetchRaw("/categories/mechanical/seals/page/2/");
+    const sealPage2Html = await sealPage2.text();
+    assert(sealPage2.status === 200 && sealPage2Html.includes("/assets/") && sealPage2Html.includes("page/2"), "垫片分类超过 24 个单页容量后 /page/2/ 返回 200 并展示分页导航");
+    assertEqual((await fetchRaw(`/categories/mechanical/seals/page/${Math.ceil(sealTotal / 24) + 1}/`)).status, 404, "按当前真实垫片总数计算的超页页码返回 404");
     const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");

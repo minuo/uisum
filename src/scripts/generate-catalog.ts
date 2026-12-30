@@ -7,6 +7,7 @@
  * - nut-6170（兼容别名 gbt6170-nut）：GB/T 6170-2015 优选 8 档 1 型六角螺母
  * - bearing-276（兼容别名 gbt276-bearing）：GB/T 276-2013 02 系列深沟球轴承 6201–6210 共 10 档
  * - elbow-12459（兼容别名 gbt12459-elbow）：GB/T 12459-2017 Ⅰ系列 90° LR 弯头 DN15–DN200 共 12 档
+ * - gasket-pn10 / gasket-pn16 / gasket-pn25（组合别名 gaskets）：HG/T 20606-2009 RF 非金属平垫片（各 DN10–DN300 15 档）
  * - all：以上全部（无 --rebuild 时已上架自动跳过，只补缺）
  *
  * 其他参数：
@@ -31,22 +32,27 @@ import {
   BEARING_FAMILY_276,
   ELBOW_FAMILY_12459,
   FLANGE_FAMILIES,
+  GASKET_FAMILIES,
   NUT_FAMILY_6170,
   bearingSlug,
   buildDeepGrooveBearingMesh,
   buildDeepGrooveBearingMeta,
   buildElbowMesh,
   buildElbowMeta,
+  buildGasketMesh,
+  buildGasketMeta,
   buildHexNutMesh,
   buildHexNutMeta,
   buildPlFlangeMesh,
   buildPlFlangeMeta,
   elbowSlug,
   flangeSlug,
+  gasketSlug,
   nutSlug,
   validateBearingRow,
   validateElbowRow,
   validateFlangeRow,
+  validateGasketRow,
   validateNutRow,
 } from "../lib/standard-catalog";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
@@ -116,22 +122,43 @@ function allCatalogJobs(): CatalogJob[] {
       },
     });
   }
+  for (const family of GASKET_FAMILIES) {
+    for (const r of family.rows) {
+      jobs.push({
+        family: family.id,
+        slug: gasketSlug(family, r),
+        dn: r.dn,
+        validate: () => validateGasketRow(family, r),
+        build: () => {
+          const b = buildGasketMesh(family, r);
+          return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildGasketMeta(family, r, b, f, sha, bytes) };
+        },
+      });
+    }
+  }
   return jobs;
 }
 
 function parseFamilies(raw: string): Set<string> | null {
   if (raw === "all") return null;
-  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459"]);
+  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459", "gasket-pn10", "gasket-pn16", "gasket-pn25"]);
   const aliases: Record<string, string> = {
     "gbt6170-nut": "nut-6170",
     "gbt276-bearing": "bearing-276",
     "gbt12459-elbow": "elbow-12459",
   };
+  const groups: Record<string, string[]> = {
+    gaskets: ["gasket-pn10", "gasket-pn16", "gasket-pn25"],
+  };
   const out = new Set<string>();
   for (const token of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (groups[token]) {
+      for (const g of groups[token]) out.add(g);
+      continue;
+    }
     const mapped = aliases[token] ?? token;
     const norm = valid.has(mapped) ? mapped : `pl-${mapped}`;
-    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / all`);
+    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / gasket-pn10 / gasket-pn16 / gasket-pn25 / gaskets / all`);
     out.add(norm);
   }
   return out.size > 0 ? out : null;
