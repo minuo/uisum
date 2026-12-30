@@ -84,8 +84,13 @@ export async function readLocalObject(key: string, bucketKind: BucketKind): Prom
 }
 
 export function signUrl(key: string, bucketKind: BucketKind, expiresSec = 600): SignedLocation {
+  // 公开预览产物永远走公开/CDN 域名直链（长缓存），不走签名 URL。
+  if (bucketKind === "public") {
+    const previewPath = `/preview/${safeKey(key).split("/").map(encodeURIComponent).join("/")}`;
+    return { url: publicAssetUrl(previewPath), storageKey: key, bucketKind };
+  }
   if (env.STORAGE_DRIVER === "s3") {
-    const bucket = bucketKind === "private" ? env.S3_BUCKET_PRIVATE : env.S3_BUCKET_PUBLIC;
+    const bucket = env.S3_BUCKET_PRIVATE;
     if (!bucket || !env.S3_ENDPOINT) throw new Error("SIGNING_FAILED");
     return {
       url: signS3Url(key, bucket, expiresSec),
@@ -93,9 +98,5 @@ export function signUrl(key: string, bucketKind: BucketKind, expiresSec = 600): 
       bucketKind,
     };
   }
-  const previewPath = `/preview/${safeKey(key).split("/").map(encodeURIComponent).join("/")}`;
-  const url = bucketKind === "private"
-    ? signLocalPrivateUrl(key, expiresSec)
-    : publicAssetUrl(previewPath);
-  return { url, storageKey: key, bucketKind };
+  return { url: signLocalPrivateUrl(key, expiresSec), storageKey: key, bucketKind };
 }

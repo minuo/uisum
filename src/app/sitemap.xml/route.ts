@@ -7,6 +7,7 @@ export async function GET() {
   const base = env.PUBLIC_BASE_URL.replace(/\/$/, "");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>${base}/sitemap-static.xml</loc></sitemap>
   <sitemap><loc>${base}/sitemap-assets.xml</loc></sitemap>
   <sitemap><loc>${base}/sitemap-categories.xml</loc></sitemap>
 </sitemapindex>

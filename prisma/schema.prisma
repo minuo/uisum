@@ -53,6 +53,7 @@ model Asset {
   grants             DownloadGrant[]
   outboxEvents       AssetPublishOutbox[]
   reviews            AssetReview[]
+  takedownRequests   TakedownRequest[]
 
   @@index([status, publishedAt(sort: Desc)], map: "idx_assets_status_published")
   @@index([searchDirty], map: "idx_assets_search_dirty")
@@ -202,6 +203,28 @@ model UrlRedirect {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   @@map("url_redirects")
+}
+
+model TakedownRequest {
+  id              BigInt    @id @default(autoincrement())
+  assetId         BigInt?   @map("asset_id")
+  assetSlug       String?   @map("asset_slug")
+  targetUrl       String    @map("target_url")
+  complainantName String    @map("complainant_name")
+  complainantEmail String   @map("complainant_email")
+  reasonCode      String    @map("reason_code")
+  description     String
+  evidenceUrl     String?   @map("evidence_url")
+  status          String    @default("pending")
+  adminNote       String?   @map("admin_note")
+  handledBy       String?   @map("handled_by")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt      DateTime? @map("resolved_at") @db.Timestamptz
+  asset           Asset?    @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)], map: "idx_takedown_status_created")
+  @@index([assetId], map: "idx_takedown_asset")
+  @@map("takedown_requests")
 }
 
 model AssetReview {

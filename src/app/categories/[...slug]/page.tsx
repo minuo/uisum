@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { notFound, permanentRedirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 
@@ -83,7 +84,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
 
   const assets = await prisma.asset.findMany({
     where,
-    select: { id: true, slug: true, title: true, summary: true },
+    select: { id: true, slug: true, title: true, summary: true, kind: true, preview: { select: { sheets: true } } },
     orderBy: { publishedAt: "desc" },
     skip: (parsed.page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
@@ -103,14 +104,18 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
       {assets.length === 0 ? (
         <p className="text-sm text-slate-500">该分类暂无已上架资源。</p>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {assets.map((a) => (
-            <li key={a.id.toString()} className="rounded-lg border border-slate-200 bg-white p-4">
-              <a href={`/assets/${a.slug}/`} className="text-sm font-medium hover:underline">{a.title}</a>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-500">{a.summary}</p>
-            </li>
+            <AssetCard
+              key={a.slug}
+              slug={a.slug}
+              title={a.title}
+              summary={a.summary}
+              kind={a.kind}
+              thumbUrl={firstPreviewImageUrl(a.preview)}
+            />
           ))}
-        </ul>
+        </div>
       )}
 
       {totalPages > 1 && (

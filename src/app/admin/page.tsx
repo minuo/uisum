@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { TakedownsPanel } from "./takedowns-panel";
 
 type Category = { id: number; slug: string; name: string; depth: number };
 type OutboxBrief = {
@@ -131,7 +132,7 @@ export default function AdminPage() {
   const [csrf, setCsrf] = useState("");
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"assets" | "upload" | "redirects">("assets");
+  const [tab, setTab] = useState<"assets" | "upload" | "redirects" | "takedowns">("assets");
   const [reuploadTarget, setReuploadTarget] = useState<{ asset_id: number; slug: string } | null>(null);
   const [redirects, setRedirects] = useState<Array<{ id: number; from_path: string; to_path: string; http_status: number; note: string | null }>>([]);
   const [rdFrom, setRdFrom] = useState("");
@@ -652,6 +653,7 @@ export default function AdminPage() {
             >
               301 映射
             </button>
+            <button type="button" className={`adm-tab${tab === "takedowns" ? " active" : ""}`} onClick={() => setTab("takedowns")}>侵权投诉</button>
           </nav>
           <div className="adm-header-links">
             <a href="/" target="_blank" rel="noreferrer">前台首页 ↗</a>
@@ -957,7 +959,7 @@ export default function AdminPage() {
               </div>
             </form>
           </div>
-        ) : (
+        ) : tab === "redirects" ? (
           <div className="adm-card">
             <div className="adm-card-head">
               <div>
@@ -1024,6 +1026,8 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+        ) : (
+          <TakedownsPanel onAssetsChanged={() => void loadList(filterStatus, filterQ, true)} />
         )}
       </div>
 

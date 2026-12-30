@@ -31,7 +31,8 @@ export function setSubjectCookie(response: NextResponse, subjectId: string): voi
   response.cookies.set(SUBJECT_COOKIE, subjectId, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    // 与 middleware 一致：按部署站点协议决定，避免本地 HTTP + production build 时 Cookie 被浏览器丢弃。
+    secure: (process.env.PUBLIC_BASE_URL ?? "").startsWith("https://"),
     path: "/",
     maxAge: 31536000,
   });

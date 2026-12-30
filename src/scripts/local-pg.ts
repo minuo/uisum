@@ -32,6 +32,23 @@ async function main(): Promise<void> {
     console.log("[local-pg] 表已存在，跳过 DDL");
   }
 
+  // 分类种子幂等补齐：保证全新环境或旧库缺分类时开箱可用。
+  const seedPath = path.join(root, "db", "seed-categories.sql");
+  // 幂等增量迁移（与 db:upgrade 保持一致，重启 db:local 自动补齐新增表）
+  const migrationsDir = path.join(root, "db", "migrations");
+  if (existsSync(migrationsDir)) {
+    const { readdirSync } = await import("node:fs");
+    for (const f of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(path.join(migrationsDir, f), "utf8"));
+    }
+    console.log("[local-pg] 增量迁移已同步");
+  }
+
+  if (existsSync(seedPath)) {
+    await db.exec(readFileSync(seedPath, "utf8"));
+    console.log("[local-pg] 分类种子已同步");
+  }
+
   const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 10 });
   await server.start();
   console.log(`[local-pg] 就绪：postgresql://postgres:postgres@127.0.0.1:${port}/postgres?schema=public`);

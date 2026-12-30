@@ -1,9 +1,11 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.3（2026-12-30）
+- 版本：v1.4（2026-12-30）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
-  - `db/schema.sql`：PostgreSQL 16 完整 DDL（14 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
+  - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
+  - `db/seed-categories.sql`：分类树种子（1 个一级分类 `mechanical` + 8 个二级分类，幂等 `ON CONFLICT DO NOTHING`）；`pnpm db:seed` 与 `pnpm db:local` 启动时自动幂等同步，全新环境开箱可用。
+  - `db/migrations/*.sql`：增量迁移 SQL（须幂等，如 `IF NOT EXISTS`，且不含带分号的函数体），由 `pnpm db:upgrade` 或 `pnpm db:local` 启动时通过 Prisma `$executeRawUnsafe` 自动执行（不依赖 psql）。
   - `config/meta.schema.json`：`meta.json` 的 JSON Schema（Draft 2020-12），本地预处理预校验与 Worker 服务端校验都直接读取它（由 `src/lib/meta-schema.ts` 加载）。
   - `prisma/schema.prisma`：Prisma 客户端映射（与 `db/schema.sql` 对齐，禁 `db push`）。
   - `config/facet-whitelist.json`：可索引 facet 落地页白名单。
@@ -72,7 +74,7 @@ pnpm install
 cp .env.example .env.local   # 仓库本地已配好 .env.local（勿提交）
 
 # 1. 启动四个常驻服务（按依赖顺序）
-pnpm db:local                # PGlite PostgreSQL，127.0.0.1:5432，数据在 .data/pgdata，首启自动执行 db/schema.sql
+pnpm db:local                # PGlite PostgreSQL（127.0.0.1:5432）：首启执行 db/schema.sql，每次启动自动幂等同步增量迁移与分类种子
 redis-server --port 6379 --save "" --appendonly no   # Redis 6379
 pnpm start                   # 需先 pnpm build；Next.js 监听 3000
 # 或开发热更新：pnpm dev（注意首次会清理 .next）
@@ -82,10 +84,13 @@ set -a && source .env.local && set +a && pnpm worker  # BullMQ Worker（独立�
 pnpm typecheck               # tsc --noEmit
 pnpm test                    # vitest 核心单测
 pnpm build                   # next build
-pnpm db:migrate              # 对真实 psql 目标执行 db/schema.sql（本地 PGlite 首启已自动执行）
+pnpm db:migrate              # 对真实 psql 目标执行 db/schema.sql（本机未装 psql；本地改用 db:local/db:upgrade）
+pnpm db:upgrade              # 基于 Prisma 执行 db/migrations/*.sql 幂等增量迁移（本地/托管库通用，无需 psql）
+pnpm db:seed                 # 基于 Prisma 幂等同步分类种子 db/seed-categories.sql
 pnpm preprocess <dir>        # 本地预校验 meta.json 并打 bundle.zip
 pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅产素材，上架走后台）
-pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：96 项断言（约 10 秒干净退出），自动清理临时测试数据
+pnpm seed:parts              # 批量建模 19 个标准件并走真实上传→Worker 校验→发布→Outbox 流程上架（幂等，已上架跳过，草稿可断点续传）
+pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：136 项断言（约 10 秒干净退出），自动清理临时测试数据
 ```
 
 ### 3.2 本地配置与开发约定
@@ -102,13 +107,14 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 - 地址：**http://localhost:3000/admin/**（注意带尾斜杠；未带会 308 到 `/admin/`）。
 - 功能（已对齐 P0 本地闭环契约）：
   - 登录：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）。
-  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台 header、搜索框、`max-w-6xl` 容器与 footer**；后台采用独立 sticky 顶栏 + 三 Tab（「资源管理 / 上传新资源 / 301 映射」，`.adm-page` 容器最大宽 1400px）。
+  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台 header、搜索框、`max-w-6xl` 容器与 footer**；后台采用独立 sticky 顶栏 + 四 Tab（「资源管理 / 上传新资源 / 301 映射 / 侵权投诉」，`.adm-page` 容器最大宽 1400px）。
   - 资源管理：状态统计卡片点击筛选（含「Outbox 待同步/异常」快捷筛选）、关键词搜索；表格含分类 chip、预览状态、`last_outbox` 缓存同步状态列（已同步 v / pending / failed 及 `retry_count` 与 `last_error`）；存在校验中或同步中记录时每 4 秒静默自动刷新。
   - 审核操作：待审核一键「发布」；已上架提供「编辑」（弹窗改 `title/summary/tags`，调 `PATCH`，同事务 version+1 重发）与「重同步」（重发 `ASSET_UPDATED` 事件刷缓存）与「下架」；已下架（`unpublished`）提供「重新上架」（直接调 review publish）与「重传」；`draft`/`rejected`/`unpublished` 均提供「重传」（切到上传 Tab 的**重传模式**，直接往原资源 ID 传 zip 重新校验，不新建草稿）；`rejected` 不可直接发布（须重传校验通过）；已上架不提供「退回」按钮；退回/下架改用页面内弹窗填写原因（替代 `window.prompt`）。
   - `queued: false` 提示区分：仅对已上架发布/重发/下架且 `queued=false` 弹出琥珀色 `warn` 提示（事件已入库留 `pending`，补偿任务自动重投）；未上架资源 PATCH 返回的 `queued:false` 属正常（不发队列），提示普通保存成功。消息条固定吸顶可关闭（ok/info 6 秒自动消失，warn/err 手动关闭）。
   - 结构化详情：展开面板展示摘要/标签/来源与授权声明/时间、文件清单表（变体/格式/大小/SHA-256 短哈希）、审核记录（含 `submit` 提交审核标签）、Outbox 最近 10 条事件表，原始 JSON 折叠在 `<details>` 内备查。
   - 上传新资源：4 步可视化步骤条（创建草稿 → 上传 zip → 投递校验 → Worker 校验）、分类胶囊多选高亮（选填 0–3 个，仅作草稿预挂）；草稿表单中标题/摘要/标签/声明在 Worker 校验通过后统一以 `meta.json` 为准覆盖，分类以 `meta.json classification.categories` 为准自动同步挂载；校验通过后自动切回资源列表并展开该条详情。
   - 301 映射 Tab：网页登记 `url_redirects`（`from_path`/`to_path`/`note`）并查看列表、点击测试跳转。
+  - 侵权投诉 Tab（`src/app/admin/takedowns-panel.tsx`）：按 `pending / actioned / rejected / all` 筛选工单并显示各状态数量徽标；展开详情查看完整说明与权属证明链接、关联资源当前状态；弹窗填处理备注后「下架并结案」（复用 `commitAssetEvent` 下架关联已上架资源、写 `asset_reviews` `decision='unpublish'`、工单置 `actioned` 并记录 `resolved_at`；若投递 Redis 失败弹出 `queued:false` 补偿警告）或「驳回」（工单置 `rejected`，不下架资源）；结案后自动静默刷新资源列表。
 - 鉴权机制：中间件 `src/middleware.ts` 把 `admin_token`/`admin_csrf` Cookie 转为 `Authorization` 与 `X-CSRF-Token` 请求头，后端 `authorizeAdmin` 逻辑不变（IP 白名单 + 双令牌比对）；Cookie `Secure` 属性按请求是否 HTTPS 自动判断。
 - 隔离：页面带 `<meta name="robots" content="noindex, nofollow">`，`robots.txt` `Disallow: /admin/`。
 
@@ -121,7 +127,7 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 
 ## 4. 数据模型与检索
 
-### 4.1 14 张表概览（详细字段与约束以 `db/schema.sql` 为唯一事实源）
+### 4.1 15 张表概览（详细字段与约束以 `db/schema.sql` 为唯一事实源）
 
 | 表 | 职责与关键约束 |
 |---|---|
@@ -130,7 +136,8 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 | `asset_files` | **逻辑挂载层**：`asset_id` + `variant_name` + `blob` 外键引用 `asset_blobs`（允许多资源复用同一文件哈希而不冲突） |
 | `asset_previews` | 预览回写：`sheets JSONB`（4 张图 URL/尺寸/字节/sha256）、`pdf_key`、`glb_key`（V1.1 预留）、`status`、`fail_reason` |
 | `asset_reviews` | 审核留痕：`decision`（DDL CHECK 为 `'submit'/'publish'/'reject'/'unpublish'`：Worker 校验通过写 `submit`，人工发布或已上架 PATCH 重发写 `publish`，退回/下架分别写 `reject`/`unpublish`）、`reason`、`reviewer`、`created_at` |
-| `categories` / `asset_categories` | 分类树（`slug` 如 `mechanical/flanges`，`parent_id`、`depth` 1–2）与多对多挂载（1–3 个分类） |
+| `categories` / `asset_categories` | 分类树（`slug` 如 `mechanical/flanges`，`parent_id`、`depth` 1–2）与多对多挂载（0–3 个分类，Worker 校验后以 meta.json 为准）；初始 9 个分类由 `db/seed-categories.sql` 幂等固化 |
+| `takedown_requests` | 侵权投诉工单：`asset_id`（可空 FK `ON DELETE SET NULL`）、`asset_slug` 快照、`target_url`、`complainant_name/email`、`reason_code('copyright'/'trademark'/'patent'/'privacy'/'other')`、`description`(20–2000 字)、`evidence_url`、`status('pending'/'actioned'/'rejected')`、`admin_note`、`handled_by`、`created_at`/`resolved_at` |
 | `url_redirects` | 301 映射表（`from_path` 禁通配、`http_status=301`），路由变更先登记再改代码 |
 | `asset_publish_outbox` | 事务性 Outbox（原名 `asset_search_outbox` 已弃用）：`UNIQUE(asset_id, version)`、`event_type`、`status('pending'/'processing'/'processed'/'failed')`、`retry_count`、`last_error` |
 | `download_grants` | 下载凭证：`token` 唯一、`expires_at`、`consumed_at`、幂等键唯一 |
@@ -175,7 +182,7 @@ COMMIT;
 ### 5.2 公网动态端点
 
 1. **下载闸门** `GET /api/assets/:id/download/`
-   - 参数：query `variant`（可选，取 `asset_files.variant_name`；省略时按 `sort_order` 取首个可用变体）、Cookie `subject_id`（middleware 自动种 Cookie；直接调 API 缺合法 Cookie 返回 400 `INVALID_PARAM`）、Header `Idempotency-Key`（可选，传入时复用同主体同资源未过期凭证）。
+   - 参数：query `variant`（可选，取 `asset_files.variant_name`；省略时按 `sort_order` 取首个可用变体）、Cookie `subject_id`（middleware 自动种 Cookie；直接调 API 缺合法 Cookie 返回 400 `INVALID_PARAM`）、Header `Idempotency-Key`（可选，仅允许 `^[A-Za-z0-9._:-]{1,64}$` 否则 400；传入时复用同 `(subject_id, asset_id, idempotency_key)` 未过期凭证；**并发创建撞部分唯一索引 `P2002` 时捕获重查复用同一 token 不抛 500**；并发删除导致外键 `P2003` 返回 409 `ASSET_NOT_PUBLISHED`）。
    - 顺序：Redis 限流（每 IP 60 次/小时、每 subject 50 次免费下载/天，超限 429 `RATE_LIMITED` 带 `Retry-After`；**Redis 不可用时 fail-closed 返回 503 `RATE_LIMIT_UNAVAILABLE`**）→ 资源存在性（不存在 404 `ASSET_NOT_FOUND`）→ `status='published'` 且预览就绪（否则 409 `ASSET_NOT_PUBLISHED`）→ 私有桶 `scan_status='clean'` 变体（否则 404 `VARIANT_NOT_FOUND`）→ `canDownload`（P0 恒放行，P2 按 `credit_price` 分流）→ 写 `download_grants` 凭证（10 分钟有效）并签发 10 分钟签名 URL → 同步单条写 `download_logs(status='issued')`。
    - 200 响应（JSON）：`asset_id, slug, download_url, expires_in(600), grant_token, filename, format, byte_size, sha256`。
    - **前端一键下载**：详情页用客户端组件 `src/components/download-button.tsx`（`<a>` 不直接链 API），点击后 fetch 本接口拿 `download_url` 再 `window.location.assign` 触发浏览器下载——签名 URL 不落首屏 HTML，用户也不会看到裸 JSON。本地私有桶 `/api/blobs/private/` 支持额外 query `filename`（仅允许 `^[A-Za-z0-9._-]{1,120}$` 白名单字符防 CRLF 注入），响应头 `Content-Disposition: attachment; filename="<slug>.<format>"`，下载文件名为语义化名称（如 `dn65-pn10-flange.stl`）而非哈希串。
@@ -185,7 +192,8 @@ COMMIT;
 3. **身份只读** `GET /api/subject/`：返回当前 `subject_id` 等（用于排查）。
 4. 文件服务（本地驱动）：`GET /api/blobs/private/?key=...&exp=...&sig=...`（验签 + 时效，无签名 403；可选 `filename` 参数见上）；公开预览 `GET /preview/...`（对应存储 key，响应可被浏览器与搜索引擎直接读取）。
 5. **公开搜索** `GET /api/search/?q=<关键词>&format=<可选格式>`：无需登录，仅返回 `published` 资源摘要 `{q, format, total, items:[{slug,title,summary,kind,url,published_at}]}`（`url` 形如 `/assets/<slug>/`），下架立即不再出现。
-6. **页面级 301 迁移映射（`url_redirects`）**：与 `/go/:id/`（联盟推广 302、走 Redis KV）严格分工——`url_redirects` 只登记**站内旧 URL 迁移 301**（slug 变更、子域路径迁移）。`POST /api/admin/redirects/` 自动规范化页面路径尾斜杠（除 `/` 与带扩展名路径），禁止 `/api/`、`..`、通配、查询参数与自循环（`from===to` 返回 400/409），支持 `GET` 查询最近 200 条。**消费位置**：Edge middleware 不直连 PostgreSQL（避免 Prisma TCP 进 Edge runtime）；精确路由未命中的非 `/api/`、`/_next/` 请求落入 catch-all 路由 `src/app/[...slug]/route.ts`，查 `url_redirects` 命中即返回 **301**（`Location` 为目标路径，`Cache-Control: public, max-age=3600`），未命中返回简洁 HTML **404**（`noindex`）。生产上 CDN/Nginx 时也可导出本表配置到边缘。
+6. **公开侵权投诉** `POST /api/takedown/`（无需登录）：body `{target_url, complainant_name(2–80), complainant_email, reason_code, description(20–2000), evidence_url?(http/https), website?}`。防刷：蜜罐字段 `website` 非空时静默返回 `{received:true, ticket_id:0}` 不入库；Redis 限流**每 IP 每小时 5 次**（第 6 次 429 `RATE_LIMITED` 带 `Retry-After`，Redis 故障 503 `RATE_LIMIT_UNAVAILABLE`）。服务端从 `target_url`（完整 URL、`/assets/<slug>/` 或纯 slug）提取 slug 关联库内 `asset_id`，对外统一只回执 `{received:true, ticket_id}` 不泄露内部状态。
+7. **页面级 301 迁移映射（`url_redirects`）**：与 `/go/:id/`（联盟推广 302、走 Redis KV）严格分工——`url_redirects` 只登记**站内旧 URL 迁移 301**（slug 变更、子域路径迁移）。`POST /api/admin/redirects/` 自动规范化页面路径尾斜杠（除 `/` 与带扩展名路径），禁止 `/api/`、`..`、通配、查询参数与自循环（`from===to` 返回 400/409），支持 `GET` 查询最近 200 条。**消费位置**：Edge middleware 不直连 PostgreSQL（避免 Prisma TCP 进 Edge runtime）；精确路由未命中的非 `/api/`、`/_next/` 请求落入 catch-all 路由 `src/app/[...slug]/route.ts`，查 `url_redirects` 命中即返回 **301**（`Location` 为目标路径，`Cache-Control: public, max-age=3600`），未命中返回简洁 HTML **404**（`noindex`）。生产上 CDN/Nginx 时也可导出本表配置到边缘。
 
 ### 5.3 Admin API（实际路径，全部需鉴权）
 
@@ -202,6 +210,8 @@ COMMIT;
 | `POST` | `/api/admin/assets/:id/validate/` | Worker 回调写校验结果（内部使用） |
 | `POST` | `/api/admin/assets/:id/review/` | `{decision:'publish'|'reject', reason?}`：`reviewed` 或 `unpublished`（下架后重新上架）且预览就绪可 publish（写 `ASSET_PUBLISHED`）；已 `published` 再次 publish 视为重发（写 `ASSET_UPDATED`，保留原 `published_at`）；**`rejected` 直接 publish 返回 409**（必须先重传 bundle 校验到 `reviewed`）。响应含 `version, outboxId, queued`（`queued=false` 表示 Redis 投递失败但事件已入库待补偿） |
 | `POST` | `/api/admin/assets/:id/unpublish/` | `{reason?}`：`status=unpublished`、`version+1`，同事务写 `ASSET_UNPUBLISHED` outbox（仅 `published` 可调用） |
+| `GET` | `/api/admin/takedowns/` | 参数 `status=all/pending/actioned/rejected`（默认 `all`，最多 200 条），返回 `{items:[...含 asset_id/asset_title/asset_status...], counts:{pending,actioned,rejected,total}}` |
+| `POST` | `/api/admin/takedowns/:id/` | `{action:'takedown'\|'reject', note?}`：`takedown` 若关联资源为 `published` 则同事务下架 + 写 `ASSET_UNPUBLISHED` outbox 与审核记录，`unpublished=true`；`reject` 仅改工单为 `rejected`。响应 `{id, status, unpublished, queued}` |
 | `POST` / `GET` | `/api/admin/redirects/` | `POST {from_path, to_path, note?}` 登记页面级 301（自动规范化尾斜杠、防自循环，冲突 409 `REDIRECT_CONFLICT`）；`GET` 返回 `{items:[{id,from_path,to_path,http_status,note}]}` |
 | `GET` | `/api/admin/categories/` | 分类列表（后台下拉用） |
 
@@ -247,7 +257,8 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - 公网搜索附带断言：唯一编号精确命中 1 条、中文「法兰」命中、`dn65` 小写命中大写 `DN65`、首页 `/?q=` 带 `noindex, follow`。
    - **验证 ③（状态机与元数据一致性）**：草稿故意挂错分类被 Worker 按 meta.json 纠正为 `mechanical/flanges`；签名 URL 真实下载字节 SHA-256 一致且带 `Content-Disposition: attachment`；下架后可直接重新上架恢复 200；`rejected` 直接 publish 返回 409；`rejected` 重传坏包（缺 `turntable_4`）判 `MISSING_REQUIRED_PREVIEW`，随后**同 version 再次重传**拿到不同 `job_id` 不被 BullMQ 去重并成功回到 `reviewed`；meta 引用不存在分类判 `CATEGORY_NOT_FOUND`；修正 meta 重传后恢复上架 200。
    - **验证 ④（301 / `/go/` / robots / 分类分页）**：301 登记尾斜杠规范化、自循环 400、旧路径访问返回 **301** 与正确 `Location`、GET 列表可查；`/go/` 正常 302 替换 `{tag}` 与 no-store、`javascript:` 目标返回 502、未知渠道 404；详情页含 `/go/` 链接且 `rel="sponsored nofollow"`；robots.txt 禁抓 `/api/`、`/go/`、`/admin/` 但**允许抓 `/preview/`**；父级分类页聚合子级资源且进 sitemap、`/page/1/` **308** 回基础页、越界页码 404、分类筛选参数 `noindex` canonical 回基础页。
-   - **最近实测**：2026-12-30 本地实跑 **96 项断言全部通过**（约 10 秒干净退出，exit 0）；`pnpm typecheck` 与 `pnpm test`（7 个单测）通过；Playwright 驱动 Chrome 实测点击详情页「下载 STL」按钮下载得到 `dn65-pn10-flange.stl`（313,684 字节，SHA-256 `61a1e4b7…3097` 与源文件一致）；验证后库内仅剩原 ID 1、ID 34 两条资源。
+   - **验证 ⑤（安全头 / 合规四页 / 下载幂等并发 / 投诉下架闭环）**：全站带 `X-Content-Type-Options: nosniff`；首页页脚含四个合规页真实链接且无「待上线前补齐」占位文案；`/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 均 200 + self canonical + index 且收录进 `sitemap-static.xml`（`sitemap.xml` 索引含 `sitemap-static.xml`）；详情页含带预填 `?target=` 的投诉链接与 `data-ad-slot="detail-sidebar"` 广告占位；非法 `Idempotency-Key` 返回 400，**8 个并发（控制在本地 PGlite `maxConnections=10` 内，测试用 `Promise.allSettled` 等全部请求落地再清理）同幂等键请求全部 200、返回同一 `grant_token` 且 DB 仅 1 条凭证**；未鉴权访问后台投诉接口被拒；说明不足 20 字 400；蜜罐命中不入库；正式提单关联 `asset_id` → 后台「下架并结案」使资源立即 `unpublished`、工单 `actioned`、下载闸门 409 → 随机独立测试 IP 连发 6 次投诉验证前 5 次受理、第 6 次 429。
+   - **最近实测**：2026-12-30 本地实跑 **136 项断言全部通过**（约 10 秒干净退出，exit 0）；`pnpm typecheck` 与 `pnpm test`（**11 个单测**，新增 CAD 内核对角线取景/螺母对边/弯头水密、匿名 ID 格式、公开桶 URL 用例）通过；Playwright 驱动 Chrome 实测一键下载、投诉表单浏览器提交、后台「侵权投诉」面板渲染。测试后库内 `takedown_requests` 为 0、Outbox 全部 `processed`。
 
 ---
 
@@ -264,10 +275,11 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
 | 搜索/筛选参数 | `?q=`、`?format=` 等 | noindex + canonical 回基础页 |
 | facet 落地页 | `/formats/<fmt>/`（受 `config/facet-whitelist.json` 白名单控制） | 仅白名单内且无筛选参数时 index；**非白名单返回 404**；带筛选参数（如 `?material=`、`?q=`）时 `noindex, follow` 且 canonical 回 `/formats/<fmt>/` |
 | 下载与跳转 | `/api/assets/:id/download/`、`/go/:id/` | `Disallow: /api/`、`/go/` + `noindex` |
+| 合规固定页 | `/legal/license/`（授权声明）、`/legal/terms/`（投稿者协议）、`/legal/takedown/`（侵权投诉与下架，可带 `?target=` 预填） 、`/privacy/`（隐私与 Cookie） | index，self canonical；带 `?target=` 参数的投诉表单页按搜索/筛选参数规则处理（四页均固定 canonical 到各自无参数地址，`?target=` 预填参数不改变 canonical） |
 
 - **robots.txt**：`Disallow: /api/`、`/go/`、`/admin/`（并声明 `Sitemap: <base>/sitemap.xml`）；**不 Disallow `/preview/`**（预览图是详情页核心内容，放开抓取有利于图片搜索与页面收录；预览图直接提供静态文件，不走私有签名）。
 - **结构化数据**：详情页常驻 `BreadcrumbList`；**验证期无 GLB，绝不输出 `schema.org/3DModel`**（V1.1 有 `.glb` 预览时才条件输出，`contentUrl` 须指向 `.glb` 后缀）。
-- **Sitemap**：`sitemap.xml`（index）+ 分块 `sitemap-assets.xml`（每 1 万条一块）+ `sitemap-categories.xml`；增量维护，`lastmod` 用真实 `published_at`；**只收录 `published` 资源、有已上架资源的分类（父级路径仅当 `categories` 表中真实存在该父级分类且其下有子级已上架资源时收录，因父级页聚合子级资源故非空页）及有已上架对应格式资源的非空 facet 落地页**，下架即实时移除；不做 `WebSite + SearchAction`。
+- **Sitemap**：`sitemap.xml`（index）+ `sitemap-static.xml`（首页与四个合规固定页）+ 分块 `sitemap-assets.xml`（每 1 万条一块）+ `sitemap-categories.xml`；增量维护，`lastmod` 用真实 `published_at`；**只收录 `published` 资源、有已上架资源的分类（父级路径仅当 `categories` 表中真实存在该父级分类且其下有子级已上架资源时收录，因父级页聚合子级资源故非空页）及有已上架对应格式资源的非空 facet 落地页**，下架即实时移除；不做 `WebSite + SearchAction`。
 
 ---
 
@@ -348,12 +360,15 @@ bundle.zip（解压后的目录结构）
 
 ## 9. 当前测试数据集与法兰标准尺寸记录
 
-本地数据库已上架两条测试数据（`.data/` 下保留素材与 `bundle.zip`）：
+本地数据库当前共 **21 个已上架资源**（20 个真实参数化标准件 + 1 个早期占位演示），素材与 `bundle.zip` 保留在 `.data/` 下：
 
 | ID | slug | 说明 |
 |---|---|---|
 | 1 | `hex-flange-bearing` | 早期占位演示：60×60×20 mm 简化长方体 STL + 示意线框 WebP（可用于对照测试） |
 | 34 | `dn65-pn10-flange` | **真实 DN65 PN10 平板 RF 法兰**：精确参数化解析网格，水密流形自检通过，真实 3D 渲染预览 |
+| 41–50 | `dn15-pn10-flange` … `dn150-pn10-flange`（除已有 DN65 外共 **10 个**：DN15/20/25/32/40/50/80/100/125/150） | **HG/T 20592-2009 PN10 PL-RF A 系列**平板法兰（尺寸表已多源交叉核对，如 DN50 C=19、DN100 C=22），分类 `mechanical/flanges` |
+| 51–55 | `gb6170-m8-hex-nut` … `gb6170-m20-hex-nut`（**5 个**：M8/M10/M12/M16/M20） | **GB/T 6170-2015 1 型六角螺母**（对边 s=13/16/18/24/30、厚 m=6.8/8.4/10.8/14.8/18.0；内螺纹按小径 `D1=d-1.08253·P` 光孔简化建模），分类 `mechanical/fasteners` |
+| 56–59 | `dn50-lr90-elbow` … `dn100-lr90-elbow`（**4 个**：DN50/65/80/100） | **GB/T 12459 90° 长半径对焊弯头**（Ⅰ系列外径 60.3/76.1/88.9/114.3，中心至端面 A=弯曲半径 R=76/95/114/152；壁厚 t=3.2/3.2/3.2/3.6 mm 为显式建模参数并已写入 summary），分类 `mechanical/fittings` |
 
 ### 9.1 DN65 PN10 平板 RF 法兰几何参数
 
@@ -378,12 +393,18 @@ bundle.zip（解压后的目录结构）
 - 预览图：纯 TS z-buffer 正交渲染 4 个视角（35°/36° 主视轴测、近正俯视密封面、215°/-40° 仰视背面、-60°/14° 低仰角侧视），400×400 WebP，每张 2.5–4.5 KB（合计约 15.2 KB）。
 - 复现素材：`pnpm seed:flange`（生成脚本 `src/scripts/seed-flange-dn65.ts`），随后 `pnpm preprocess .data/seed/dn65-pn10-flange`。
 
+### 9.2 批量参数化建模工具链与目录展示
+
+- **通用 CAD 内核**：`src/lib/cad-kit.ts` 提炼 `MeshBuilder`（带洞任意多边形平面三角化、外壁拉伸、台阶环、90° 弯管扫掠、逐边配对水密流形断言与正有向体积校验、二进制 STL 导出、4 视角 z-buffer 渲染 WebP，取景缩放按包围盒最大边 `250/span` 自适应防斜角裁边）。螺母、弯头与法兰新增件均由它生成（螺母单壳体 504 面；弯头 14,112 面）。
+- **一键扩充目录**：`pnpm seed:parts`（`src/scripts/seed-standard-parts.ts`，可选参数如 `pnpm seed:parts flange` 按子串过滤）为每个零件在 `.data/seed-parts/<slug>/` 产 STL、4 张 WebP 与 `meta.json`，调用 `pnpm preprocess` 打包后经 HTTP 调真实 Admin 接口（使用 `env.ADMIN_API_TOKEN`/`ADMIN_CSRF_TOKEN`，不硬编码 Token）上传、等待在线 Worker 9 步校验（分类以 meta.json 自动挂载）、人工发布接口发布并等待 Outbox `processed`。幂等：已 `published` 跳过，未上架草稿断点续传（复用原资源 ID），兼容创建接口 `201` 返回。
+- **前台卡片缩略图**：统一组件 `src/components/asset-card.tsx`（`firstPreviewImageUrl` 取 `asset_previews.sheets[0]` 经 `publicAssetUrl` 拼接 CDN/公开域名）用于首页浏览/搜索结果与分类页列表；首页无筛选时展示最新 48 个已上架资源并带 4:3 缩略图。
+
 ---
 
 ## 10. 合规、安全基线与上线前待办
 
-- **安全基线**：原文件私有桶禁公共读；签名 URL P0 固定 **10 分钟**（600s，契约允许区间 5–15 分钟）且不落页面首屏 HTML；下载与私有桶响应均带 `Cache-Control: no-store` 与 `X-Robots-Tag: noindex, nofollow`；`ip_hash` 带服务端盐（HMAC/SHA-256 加盐哈希，不存明文 IP）；Admin 隔离 IP 白名单 + 双令牌；密钥走环境变量不入仓；上传接口仅由 IP 白名单 + 双令牌保护的 Admin 调用，P0 不设「管理员 100 条/天」配额（代码未实现且无防外部滥用对象，推迟到开放用户投稿时再实现）。
-- **合规（B6）**：正式对外发布前页面就位：授权声明、投稿者协议、侵权投诉与快速下架通道、隐私政策与匿名 `subject_id` Cookie 告知（当前本地测试资源仅用于流程验证）。
+- **安全基线**：全站响应头带 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`X-Frame-Options: SAMEORIGIN`（`next.config.ts`）；公开预览产物 `signUrl(key,'public')` 始终返回 `/preview/...` 公开直链（走 `CDN_BASE_URL` 或 `PUBLIC_BASE_URL`）不走签名 URL，仅私有桶用签名 URL；匿名 Cookie `subject_id` 的 `Secure` 属性与 middleware 一致按 `PUBLIC_BASE_URL` 是否 https 决定（本地 HTTP + production build 不误加 Secure）；原文件私有桶禁公共读；签名 URL P0 固定 **10 分钟**（600s，契约允许区间 5–15 分钟）且不落页面首屏 HTML；下载与私有桶响应均带 `Cache-Control: no-store` 与 `X-Robots-Tag: noindex, nofollow`；`ip_hash` 带服务端盐（HMAC/SHA-256 加盐哈希，不存明文 IP）；Admin 隔离 IP 白名单 + 双令牌；密钥走环境变量不入仓；上传接口仅由 IP 白名单 + 双令牌保护的 Admin 调用，P0 不设「管理员 100 条/天」配额（代码未实现且无防外部滥用对象，推迟到开放用户投稿时再实现）。
+- **合规（B6，本地闭环已完成）**：四页已上线并可被搜索引擎收录——授权声明 `/legal/license/`（CC0/CC BY 说明、标准参考件与工程安全免责、商标与标准文本声明）、投稿者协议 `/legal/terms/`（权利保证、平台许可、禁投内容、审核下架）、侵权投诉与快速下架 `/legal/takedown/`（48 小时初审承诺、「先下架后核实」、在线表单直达后台工单；支持 `?target=` 预填且详情页「来源与授权」处已放一键跳转链接）、隐私政策与 Cookie `/privacy/`（`subject_id` 用途/属性/清除方法、哈希 IP 与下载日志、投诉信息用途、广告联盟说明）。全站页脚统一替换为这四页真实链接。广告位占位组件 `src/components/ad-slot.tsx` 已挂在详情页侧栏底部（带「广告」可识别标识，不加载第三方脚本；设 `NEXT_PUBLIC_AD_SLOTS=off` 可关闭）。正式上线前仅需补充对外公布的站长联系邮箱/主体名称（当前以在线工单为主渠道）。
 - **上线部署前必须确认的三项事实**：
   1. 验证期语义子域名具体名称（如 `cad.uisum.com`）及其国内接入备案状态；
   2. 托管 PostgreSQL（须与计算节点同区域）、云对象存储与 CDN 的开通/备案状态（生产用托管 PG + 云桶，不再用 PGlite 与本地存储）；
@@ -397,3 +418,4 @@ bundle.zip（解压后的目录结构）
 - v1.1（2026-12-30）：本地闭环收口——`commitAssetEvent` 改原子自增 version + upsert + Redis 投递失败兜底（`queued:false`）；`handleSyncCache` 增加条件更新原子认领、动态读取 purge 配置、明确返回结果枚举；新增 `PATCH /api/admin/assets/:id/` 支持已发布资源改标题重发（`ASSET_UPDATED`）；补齐白名单与 sitemap 契约（非白名单 `/formats/<fmt>/` 404、筛选参数 noindex、sitemap 仅收非空有效落地页/分类）；新增公网搜索 `src/lib/search.ts` 与 `GET /api/search/`、首页/顶栏搜索框；新增 `pnpm verify:p0` 集成验证脚本并实跑 59 项断言全部通过。
 - v1.2（2026-12-30）：管理后台对齐 P0 本地闭环契约并做布局调优——新增 `SiteChrome` 使 `/admin` 不再嵌套前台 header/footer 与限宽容器；后台改「资源管理 / 上传新资源」双 Tab + 状态统计卡 + Outbox 同步状态列与异常筛选 + `queued:false` 补偿警告提示 + 编辑重发弹窗（`PATCH`）与已上架「重同步」+ 结构化详情面板（文件/审核/Outbox 替代表格内裸 JSON）+ 上传步骤条；后端列表接口补 `summary/tags/last_outbox`、详情接口补 `summary/tags/声明/时间` 字段、创建接口支持 `summary`。已通过 `pnpm typecheck`、单测、`next build`、Playwright 实机截图核对与临时资源接口实测（测试数据已清理）。
 - v1.3（2026-12-30）：文档一致性核对与本地闭环继续推进（按择优原则统一文档与代码）——修复并打通：① 详情页下载按钮原直接 `<a>` 链 JSON API 的问题，改 `DownloadButton` 客户端一键下载，私有桶支持白名单 `filename` 使下载文件名为 `<slug>.<format>`；② `rejected`/`unpublished` 重传与 `unpublished` 直接重新上架（后台 UI 重传模式 + 重新上架按钮），`complete` 改原子抢占 + 投递失败回滚 `uploaded`(503) + `jobId` 用时间戳后缀避免同 version 重传被 BullMQ 去重；③ Worker 按 `meta.json classification.categories` 同步挂载分类并拒绝不存在的分类（`CATEGORY_NOT_FOUND`），Admin 创建 `category_slugs` 改选填；④ `url_redirects` 原只写不读问题，补 `GET` 列表、防自循环规范化，新增 `src/app/[...slug]/route.ts` 兜底 301 消费与后台「301 映射」Tab；⑤ `/go/:id/` 增加 JSON 容错与 http/https 协议白名单，详情页加 `AFFILIATE_CHANNELS` 联盟推荐位（`rel="sponsored nofollow"`）并预置本地演示渠道 `demo-hardware`；⑥ 分类页实现分页 `/page/N/`（每页 24 条、`/page/1/` 308 归一、越界 404）与父级聚合子级资源，sitemap 仅收真实存在父级路径；⑦ `robots.txt` 移除 `/preview/` Disallow 允许抓取预览图；⑧ 文档修正 `asset_reviews.decision` 枚举、下载错误码与 `download_grants` 落表说明、管理员配额推迟说明等不一致处。`pnpm verify:p0` 扩展至 96 项断言全部通过并干净退出；Playwright 实测浏览器下载得到 `dn65-pn10-flange.stl` 且 SHA-256 一致。
+- v1.4（2026-12-30）：代码审查修复、B6 合规闭环与内容冷启动——① 修复：分类种子此前未入库脚本导致全新环境缺失，补 `db/seed-categories.sql`（9 个分类）并在 `local-pg` 启动时幂等执行，新增无需 psql 的 `pnpm db:seed` 与 `pnpm db:upgrade`（自动执行 `db/migrations/*.sql`）；修复下载 `Idempotency-Key` 并发撞 `P2002` 500 问题（捕获重查同一 token）与并发删除 `P2003`（返回 409），增加格式白名单；修复 S3 模式下公开桶 `signUrl` 误走签名 URL 问题；统一 `setSubjectCookie` 按协议决定 `Secure`；`next.config.ts` 增加 `nosniff` 等 3 个安全响应头。② B6 合规：新增 `/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 四页 + `LegalShell` 版式 + 页脚真实链接 + `sitemap-static.xml` 收录进 `sitemap.xml`；新增第 15 张表 `takedown_requests`（DDL + Prisma + 幂等迁移）、公开投诉 `POST /api/takedown/`（蜜罐 + 每 IP 5 次/小时限流 + slug 解析关联）、后台 `GET /api/admin/takedowns/` 与 `POST /api/admin/takedowns/:id/` 及「侵权投诉」Tab（一键下架结案 / 驳回，自动刷新资源列表）；详情页加「侵权投诉 / 权利异议」预填链接与 `AdSlot` 广告位占位组件。③ 内容与工具：提炼通用几何内核 `src/lib/cad-kit.ts`，新增 `pnpm seed:parts`（`seed-standard-parts.ts`）生成并走完整上传校验发布流程上架 19 个核对过标准尺寸的标准件（10 个 HG/T PN10 PL-RF 法兰、5 个 GB/T 6170 螺母、4 个 GB/T 12459 LR 90° 弯头），全站已上架达 **21 个**；首页与分类页改 `AssetCard` 缩略图卡片；弯头取景系数调为 250 并刷新 4 个弯头预览图。④ 验证：单测增至 11 个全部通过，`pnpm verify:p0` 扩展至 **136 项断言**全部通过并干净退出；Playwright 实测浏览器投诉提交、后台工单面板与页面渲染通过，测试数据全部清理。

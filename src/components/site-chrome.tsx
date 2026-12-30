@@ -29,8 +29,16 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
         </nav>
       </header>
       <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
-      <footer className="mx-auto max-w-6xl border-t border-slate-200 px-6 py-6 text-xs text-slate-500">
-        来源与授权声明见各资源详情页 · 隐私政策与侵权投诉渠道待上线前补齐
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-6 text-xs text-slate-500">
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            <a href="/legal/license/" className="hover:text-slate-900 hover:underline">授权声明</a>
+            <a href="/legal/terms/" className="hover:text-slate-900 hover:underline">投稿者协议</a>
+            <a href="/legal/takedown/" className="hover:text-slate-900 hover:underline">侵权投诉与下架</a>
+            <a href="/privacy/" className="hover:text-slate-900 hover:underline">隐私政策与 Cookie</a>
+          </div>
+          <span>工业图纸与 3D 模型资料库 · 下载前请核对来源与授权声明</span>
+        </div>
       </footer>
     </>
   );

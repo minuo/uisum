@@ -61,3 +61,10 @@ export async function checkDownloadRateLimit(ip: string, subjectId: string): Pro
   }
   return { allowed: true, retryAfter: 0 };
 }
+
+// 公开侵权投诉防刷：每 IP 每小时最多 5 次。
+export async function checkTakedownRateLimit(ip: string): Promise<{ allowed: boolean; retryAfter: number }> {
+  const hour = Math.floor(Date.now() / 3600_000);
+  const key = `rl:takedown:ip:${hashIp(ip)}:${hour}`;
+  return consume(key, 5, 3600);
+}

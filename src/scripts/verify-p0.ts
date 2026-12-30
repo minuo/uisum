@@ -76,6 +76,7 @@ async function main() {
   const runToken = `VF${Date.now().toString().slice(-8)}`;
   const slug = `verify-p0-${runToken.toLowerCase()}`;
   let createdAssetId: bigint | null = null;
+  const createdTicketIds: number[] = [];
   const tempDirs: string[] = [];
   const tempKeysToDelete: string[] = [];
   const goKeysToDelete: string[] = [];
@@ -559,9 +560,125 @@ async function main() {
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
 
+    // ---------- 验证④：安全响应头、B6 合规四页、下载幂等并发与侵权投诉快速下架闭环 ----------
+    console.log("\n[验证④] 安全头 / 合规四页 / 幂等并发 / 侵权投诉下架闭环");
+    const homeResp = await fetchRaw("/");
+    assertEqual(homeResp.headers.get("x-content-type-options"), "nosniff", "全站响应携带 X-Content-Type-Options: nosniff 安全头");
+    const homeHtml = await homeResp.text();
+    assert(homeHtml.includes('href="/legal/takedown/"') && homeHtml.includes('href="/privacy/"') && !homeHtml.includes("待上线前补齐"), "首页页脚含真实合规链接且无占位文案");
+
+    const staticMap = await (await fetchRaw("/sitemap-static.xml")).text();
+    const rootSitemapXml = await (await fetchRaw("/sitemap.xml")).text();
+    assert(rootSitemapXml.includes("/sitemap-static.xml"), "sitemap.xml 索引包含 sitemap-static.xml");
+    for (const lp of ["/legal/license/", "/legal/terms/", "/legal/takedown/", "/privacy/"]) {
+      const r = await fetchRaw(lp);
+      const html = await r.text();
+      assertEqual(r.status, 200, `合规页面 ${lp} 返回 200`);
+      assert(html.includes(`rel="canonical" href="${PUBLIC_BASE}${lp}"`), `${lp} self canonical 正确`);
+      assert(!html.includes('content="noindex'), `${lp} 未被 noindex`);
+      assert(staticMap.includes(`${PUBLIC_BASE}${lp}`), `${lp} 收录进 sitemap-static.xml`);
+    }
+
+    const detailTakedownHtml = await (await fetchRaw(`/assets/${slug}/`)).text();
+    assert(detailTakedownHtml.includes("/legal/takedown/?target=") && detailTakedownHtml.includes('data-ad-slot="detail-sidebar"'), "详情页含一键侵权投诉链接（带预填参数）与广告位占位组件");
+
+    // 下载幂等：非法格式 400；8 个并发（控制在本地 PGlite maxConnections=10 内）同 Idempotency-Key 请求全部 200 且共用同一 grant_token
+    const badIdem = await fetchRaw(`/api/assets/${createdAssetId}/download/`, { headers: { Cookie: SUBJECT_COOKIE, "Idempotency-Key": "bad key with spaces" } });
+    assertEqual(badIdem.status, 400, "非法格式 Idempotency-Key 返回 400");
+    const idemKey = `verify-idem-${runToken}`;
+    const settled = await Promise.allSettled(Array.from({ length: 8 }, (_, i) =>
+      fetchRaw(`/api/assets/${createdAssetId}/download/`, {
+        headers: { Cookie: SUBJECT_COOKIE, "Idempotency-Key": idemKey, "X-Forwarded-For": `198.51.100.${i + 10}` },
+      }).then(async (r) => {
+        const text = await r.text();
+        let json: { grant_token?: string } = {};
+        try { json = JSON.parse(text); } catch { /* 非 JSON 保留 status 供断言输出 */ }
+        return { status: r.status, text: text.slice(0, 120), body: json };
+      })
+    ));
+    const parallel = settled.map((s) => (s.status === "fulfilled" ? s.value : { status: -1, text: String(s.reason), body: {} }));
+    assert(parallel.every((p) => p.status === 200), `8 个并发同幂等键下载请求全部返回 200（实际：${parallel.map((p) => `${p.status}:${p.text}`).join(" | ")}）`);
+    const tokens = new Set(parallel.map((p) => p.body.grant_token));
+    assertEqual(tokens.size, 1, "8 个并发响应返回同一个 grant_token");
+    const grantCount = await prisma.downloadGrant.count({ where: { assetId: createdAssetId!, idempotencyKey: idemKey } });
+    assertEqual(grantCount, 1, "数据库中该幂等键仅落 1 条 download_grants 记录");
+
+    // 侵权投诉：鉴权隔离、参数校验、蜜罐防刷、正式提单 → 后台下架结案 → 下载闸门即时拒绝
+    assert([401, 403].includes((await fetchRaw("/api/admin/takedowns/")).status), "未携带后台凭证访问 /api/admin/takedowns/ 被拒绝");
+    const badTicket = await fetchRaw("/api/takedown/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.50" },
+      body: JSON.stringify({ target_url: `/assets/${slug}/`, complainant_name: "验证员", complainant_email: "verify-p0@example.com", reason_code: "copyright", description: "太短" }),
+    });
+    assertEqual(badTicket.status, 400, "投诉说明不足 20 字时接口返回 400 拒绝");
+
+    const honey = await (await fetchRaw("/api/takedown/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.51" },
+      body: JSON.stringify({ target_url: `/assets/${slug}/`, complainant_name: "机器人", complainant_email: "bot@example.com", reason_code: "other", description: "机器人蜜罐测试内容不少于二十字的填充文本", website: "http://spam.invalid" }),
+    })).json() as { ticket_id: number };
+    assertEqual(honey.ticket_id, 0, "蜜罐字段被填写时静默丢弃（返回 ticket_id=0 不入库）");
+
+    const submitT = await (await fetchRaw("/api/takedown/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.52" },
+      body: JSON.stringify({
+        target_url: `${PUBLIC_BASE}/assets/${slug}/`,
+        complainant_name: "验证权利人",
+        complainant_email: "verify-p0@example.com",
+        reason_code: "copyright",
+        description: `这是 verify:p0 ${runToken} 提交的自动验证投诉，测试下架闭环后将自动清理。`,
+      }),
+    })).json() as { received: boolean; ticket_id: number };
+    assert(submitT.received && submitT.ticket_id > 0, `正式投诉提交成功并获得工单号 #${submitT.ticket_id}`);
+    createdTicketIds.push(submitT.ticket_id);
+
+    const ticketRow = await prisma.takedownRequest.findUnique({ where: { id: BigInt(submitT.ticket_id) } });
+    assert(ticketRow?.assetId === createdAssetId && ticketRow.status === "pending", "工单已关联目标资源 assetId 且初始状态为 pending");
+
+    const adminTickets = await (await fetchRaw("/api/admin/takedowns/?status=pending", { headers: adminHeaders() })).json() as { items: Array<{ id: number }>; counts: { pending: number } };
+    assert(adminTickets.items.some((t) => t.id === submitT.ticket_id) && adminTickets.counts.pending >= 1, "后台工单列表包含新提交投诉并统计 pending 数");
+
+    const actRes = await adminPost(`/api/admin/takedowns/${submitT.ticket_id}/`, { action: "takedown", note: "verify:p0 测试下架结案" });
+    assert(actRes.status === "actioned" && actRes.unpublished === true, "后台执行「下架并结案」返回 HTTP 200 且动作生效");
+    const afterTakedown = await prisma.asset.findUnique({ where: { id: createdAssetId! } });
+    assertEqual(afterTakedown?.status, "unpublished", "结案后关联资源立即变为 unpublished");
+    const ticketAfter = await prisma.takedownRequest.findUnique({ where: { id: BigInt(submitT.ticket_id) } });
+    assert(ticketAfter?.status === "actioned" && ticketAfter.resolvedAt !== null, "工单状态变为 actioned 并记录结案时间");
+    assertEqual((await fetchRaw(`/api/assets/${createdAssetId}/download/`, { headers: { Cookie: SUBJECT_COOKIE } })).status, 409, "投诉下架后下载闸门立即拒绝（409）");
+
+    // 投诉接口限流：专用测试 IP 连发 6 次，前 5 次受理、第 6 次 429
+    const rateLimitTestIp = `192.${Math.floor(Math.random() * 223) + 1}.${Math.floor(Math.random() * 254) + 1}.${Math.floor(Math.random() * 254) + 1}`;
+    let rateLimitedHit = false;
+    for (let i = 0; i < 6; i++) {
+      const r = await fetchRaw("/api/takedown/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": rateLimitTestIp },
+        body: JSON.stringify({
+          target_url: "https://example.com/unrelated-resource",
+          complainant_name: "限流测试员",
+          complainant_email: "verify-p0@example.com",
+          reason_code: "other",
+          description: `投诉限流阈值验证测试 ${i + 1}，描述字数满足不少于二十字要求。`,
+        }),
+      });
+      if (i < 5) {
+        const j = await r.json() as { ticket_id?: number };
+        if (j.ticket_id) createdTicketIds.push(j.ticket_id);
+        assertEqual(r.status, 200, `限流测试第 ${i + 1} 次提交在阈值内正常受理`);
+      } else {
+        rateLimitedHit = r.status === 429;
+      }
+    }
+    assert(rateLimitedHit, "同一 IP 1 小时内第 6 次提交投诉触发限流（429 RATE_LIMITED）");
+
     console.log(`\n=== 全部通过：${passed} 项断言成功 ===`);
   } finally {
     restoreCdnEnv();
+    if (createdTicketIds.length > 0) {
+      await prisma.takedownRequest.deleteMany({ where: { id: { in: createdTicketIds.map((n) => BigInt(n)) } } }).catch(() => undefined);
+      console.log(`[清理] 已删除 ${createdTicketIds.length} 条验证投诉工单`);
+    }
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
     for (const key of tempKeysToDelete) await unlink(key).catch(() => undefined);
     for (const key of goKeysToDelete) await redis.del(key).catch(() => undefined);

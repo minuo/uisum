@@ -1,0 +1,351 @@
+/**
+ * 轻量参数化 CAD 网格工具（TypeScript + earcut）
+ * 用于生成解析精确、逐边配对水密的 STL 标准件模型与 4 视角 WebP 转台预览图。
+ * 纯几何内核，不依赖第三方建模软件。
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import earcut from "earcut";
+
+export type V2 = [number, number];
+export type V3 = [number, number, number];
+export type Tri = [V3, V3, V3];
+
+export function circle(cx: number, cy: number, r: number, seg: number, phase = 0): V2[] {
+  const pts: V2[] = [];
+  for (let i = 0; i < seg; i++) {
+    const a = phase + (2 * Math.PI * i) / seg;
+    pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+  return pts;
+}
+
+export function polygon(points: V2[]): V2[] {
+  return points.map(([x, y]) => [x, y] as V2);
+}
+
+function orientTriangle(a: V3, b: V3, c: V3, expectDir: V3): Tri {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  if (nx * expectDir[0] + ny * expectDir[1] + nz * expectDir[2] < 0) return [a, c, b];
+  return [a, b, c];
+}
+
+function signedArea2D(pts: V2[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, y0] = pts[i]!;
+    const [x1, y1] = pts[(i + 1) % pts.length]!;
+    s += x0 * y1 - x1 * y0;
+  }
+  return s / 2;
+}
+
+export class MeshBuilder {
+  readonly tris: Tri[] = [];
+
+  /** 在映射平面 add(a*u + b*v) 上对带洞多边形三角化，normal 为期望外法向。 */
+  addPlanar(outer: V2[], holes: V2[][], to3d: (p: V2) => V3, normal: V3): void {
+    const all: number[] = [];
+    for (const p of outer) all.push(p[0], p[1]);
+    const holeIdx: number[] = [];
+    for (const h of holes) {
+      holeIdx.push(all.length / 2);
+      for (const p of h) all.push(p[0], p[1]);
+    }
+    const idx = earcut(all, holeIdx, 2);
+    const at = (i: number): V3 => to3d([all[i * 2]!, all[i * 2 + 1]!]);
+    for (let i = 0; i < idx.length; i += 3) {
+      this.tris.push(orientTriangle(at(idx[i]!), at(idx[i + 1]!), at(idx[i + 2]!), normal));
+    }
+  }
+
+  /** 连接上下两层多边形外壁（pts 与平面三角化共用同一数组，确保顶点逐一重合）。 */
+  addExtrudeWall(pts: V2[], z0: number, z1: number, outward: boolean): void {
+    const winding = signedArea2D(pts) >= 0 ? 1 : -1;
+    for (let i = 0; i < pts.length; i++) {
+      const p0 = pts[i]!;
+      const p1 = pts[(i + 1) % pts.length]!;
+      const tx = p1[0] - p0[0], ty = p1[1] - p0[1];
+      const nSign = (outward ? 1 : -1) * winding;
+      const expN: V3 = [ty * nSign, -tx * nSign, 0];
+      const a0: V3 = [p0[0], p0[1], z0], b0: V3 = [p1[0], p1[1], z0];
+      const a1: V3 = [p0[0], p0[1], z1], b1: V3 = [p1[0], p1[1], z1];
+      this.tris.push(orientTriangle(a0, b0, b1, expN));
+      this.tris.push(orientTriangle(a0, b1, a1, expN));
+    }
+  }
+
+  /** 直拉伸带洞棱柱/圆柱体（z0 底面 → z1 顶面）。 */
+  addPrism(outer: V2[], holes: V2[][], z0: number, z1: number): void {
+    const atZ = (z: number) => (p: V2): V3 => [p[0], p[1], z];
+    this.addPlanar(outer, holes, atZ(z0), [0, 0, -1]);
+    this.addPlanar(outer, holes, atZ(z1), [0, 0, 1]);
+    this.addExtrudeWall(outer, z0, z1, true);
+    for (const h of holes) this.addExtrudeWall(h, z0, z1, false);
+  }
+
+  /** 在 z=0..C 环形底座上叠加 z=C..H 的环形凸台（共边环面自动挖空凸台 footprint）。 */
+  addSteppedRing(outerR: number, boreR: number, bossR: number, extraHoles: V2[][], C: number, H: number, segOuter: number, segBoss: number): void {
+    const outer = circle(0, 0, outerR, segOuter);
+    const bore = circle(0, 0, boreR, segOuter);
+    const boss = circle(0, 0, bossR, segBoss);
+    const holes = extraHoles;
+    this.addPlanar(outer, [bore, ...holes], (p) => [p[0], p[1], 0], [0, 0, -1]);
+    this.addPlanar(outer, [boss, ...holes], (p) => [p[0], p[1], C], [0, 0, 1]);
+    this.addPlanar(boss, [bore], (p) => [p[0], p[1], H], [0, 0, 1]);
+    this.addExtrudeWall(outer, 0, C, true);
+    this.addExtrudeWall(boss, C, H, true);
+    this.addExtrudeWall(bore, 0, H, false);
+    for (const h of holes) {
+      this.addExtrudeWall(h, 0, C, false);
+    }
+  }
+
+  /** 90° 圆环弯管（长半径弯头）：弯曲半径 R，外径 OD、内径 ID。 */
+  addElbow(R: number, OD: number, ID: number, arcSeg = 48, ringSeg = 72): void {
+    const Ro = OD / 2, Ri = ID / 2;
+    const cross2d = (r: number): V2[] => {
+      const out: V2[] = [];
+      for (let i = 0; i < ringSeg; i++) {
+        const a = (2 * Math.PI * i) / ringSeg;
+        out.push([r * Math.cos(a), r * Math.sin(a)]);
+      }
+      return out;
+    };
+    const outer2 = cross2d(Ro), inner2 = cross2d(Ri);
+    // θ 从 0 到 π/2：圆心在原点，起点 C(0)=(R,0,0)，切向 +y；终点 C(π/2)=(0,R,0)，切向 -x
+    const to3dAt = (theta: number, p: V2): V3 => {
+      const ct = Math.cos(theta), st = Math.sin(theta);
+      const erx = ct, ery = st; // 径向单位向量（离开弯曲中心）
+      // p = (x=径向分量, y=轴向z分量)
+      return [R * ct + p[0] * erx, R * st + p[0] * ery, p[1]];
+    };
+
+    // 两端平面环面封口（外圆 + 内孔）
+    this.addPlanar(outer2, [inner2], (p) => to3dAt(0, p), [0, -1, 0]);
+    this.addPlanar(outer2, [inner2], (p) => to3dAt(Math.PI / 2, p), [-1, 0, 0]);
+
+    for (let j = 0; j < arcSeg; j++) {
+      const t0 = (Math.PI / 2) * (j / arcSeg);
+      const t1 = (Math.PI / 2) * ((j + 1) / arcSeg);
+      for (let i = 0; i < ringSeg; i++) {
+        const i1 = (i + 1) % ringSeg;
+        const amid = (2 * Math.PI * (i + 0.5)) / ringSeg;
+        const tmid = (t0 + t1) / 2;
+        const radDir: V3 = [Math.cos(amid) * Math.cos(tmid), Math.cos(amid) * Math.sin(tmid), Math.sin(amid)];
+
+        // 外壁
+        const oa0 = to3dAt(t0, outer2[i]!), oa1 = to3dAt(t0, outer2[i1]!);
+        const ob0 = to3dAt(t1, outer2[i]!), ob1 = to3dAt(t1, outer2[i1]!);
+        this.tris.push(orientTriangle(oa0, ob0, ob1, radDir));
+        this.tris.push(orientTriangle(oa0, ob1, oa1, radDir));
+
+        // 内壁（法向指向管腔中心）
+        const neg: V3 = [-radDir[0], -radDir[1], -radDir[2]];
+        const ia0 = to3dAt(t0, inner2[i]!), ia1 = to3dAt(t0, inner2[i1]!);
+        const ib0 = to3dAt(t1, inner2[i]!), ib1 = to3dAt(t1, inner2[i1]!);
+        this.tris.push(orientTriangle(ia0, ib0, ib1, neg));
+        this.tris.push(orientTriangle(ia0, ib1, ia1, neg));
+      }
+    }
+  }
+
+  /** 水密流形自检 + 有向体积 + 包围盒。非闭合流形或体积非正立即抛错。 */
+  inspect(): { volumeMm3: number; bbox: [number, number, number]; min: V3; max: V3; polyCount: number } {
+    const vertMap = new Map<string, number>();
+    const vid = (p: V3): number => {
+      const key = `${Math.round(p[0] * 10000)},${Math.round(p[1] * 10000)},${Math.round(p[2] * 10000)}`;
+      let id = vertMap.get(key);
+      if (id === undefined) {
+        id = vertMap.size;
+        vertMap.set(key, id);
+      }
+      return id;
+    };
+    const undirected = new Map<string, number>();
+    const directed = new Map<string, number>();
+    for (const [a, b, c] of this.tris) {
+      const ids = [vid(a), vid(b), vid(c)];
+      for (let k = 0; k < 3; k++) {
+        const u = ids[k]!, v = ids[(k + 1) % 3]!;
+        if (u === v) continue;
+        const uk = u < v ? `${u}-${v}` : `${v}-${u}`;
+        undirected.set(uk, (undirected.get(uk) ?? 0) + 1);
+        const dk = `${u}->${v}`;
+        directed.set(dk, (directed.get(dk) ?? 0) + 1);
+      }
+    }
+    let bad = 0;
+    for (const n of undirected.values()) if (n !== 2) bad++;
+    for (const [k, n] of directed) {
+      const [u, v] = k.split("->").map(Number);
+      if ((directed.get(`${v}->${u}`) ?? 0) !== n) bad++;
+    }
+    if (bad > 0) throw new Error(`网格非水密流形：异常边 ${bad}`);
+
+    let vol = 0;
+    const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
+    for (const [a, b, c] of this.tris) {
+      vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+      for (const p of [a, b, c]) {
+        for (const k of [0, 1, 2] as const) { min[k] = Math.min(min[k], p[k]!); max[k] = Math.max(max[k], p[k]!); }
+      }
+    }
+    if (vol <= 0) throw new Error(`网格有向体积异常：${vol}（法向可能整体翻转）`);
+    return {
+      volumeMm3: vol,
+      bbox: [Number((max[0] - min[0]).toFixed(4)), Number((max[1] - min[1]).toFixed(4)), Number((max[2] - min[2]).toFixed(4))],
+      min,
+      max,
+      polyCount: this.tris.length,
+    };
+  }
+
+  toBinaryStl(header: string): Buffer {
+    const stl = Buffer.alloc(84 + this.tris.length * 50);
+    Buffer.from(header).subarray(0, 80).copy(stl, 0);
+    stl.writeUInt32LE(this.tris.length, 80);
+    this.tris.forEach(([a, b, c], i) => {
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      const off = 84 + i * 50;
+      stl.writeFloatLE(nx, off); stl.writeFloatLE(ny, off + 4); stl.writeFloatLE(nz, off + 8);
+      stl.writeFloatLE(a[0], off + 12); stl.writeFloatLE(a[1], off + 16); stl.writeFloatLE(a[2], off + 20);
+      stl.writeFloatLE(b[0], off + 24); stl.writeFloatLE(b[1], off + 28); stl.writeFloatLE(b[2], off + 32);
+      stl.writeFloatLE(c[0], off + 36); stl.writeFloatLE(c[1], off + 40); stl.writeFloatLE(c[2], off + 44);
+    });
+    return stl;
+  }
+
+  /** 渲染 4 个转台视角并调用 cwebp 输出 WebP（自动按包围盒最大边自适应取景）。 */
+  renderTurntable(outDir: string, info: { min: V3; max: V3 }): void {
+    const views: Array<[number, number, string]> = [
+      [35, 36, "turntable_1"],
+      [0, 89.5, "turntable_2"],
+      [215, -40, "turntable_3"],
+      [-60, 14, "turntable_4"],
+    ];
+    for (const [azDeg, elDeg, name] of views) {
+      renderOne(this.tris, info, outDir, azDeg, elDeg, name);
+    }
+  }
+}
+
+function renderOne(tris: Tri[], info: { min: V3; max: V3 }, outDir: string, azDeg: number, elDeg: number, name: string): void {
+  const W = 400, H = 400;
+  const az = (azDeg * Math.PI) / 180, el = (elDeg * Math.PI) / 180;
+  const dir: V3 = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+  const right: V3 = [-Math.sin(az), Math.cos(az), 0];
+  const up: V3 = [dir[1] * right[2] - dir[2] * right[1], dir[2] * right[0] - dir[0] * right[2], dir[0] * right[1] - dir[1] * right[0]];
+  const span = Math.max(info.max[0] - info.min[0], info.max[1] - info.min[1], info.max[2] - info.min[2], 1);
+  const scale = 250 / span; // 斜角投影对角线约为边长 1.41 倍，预留约 12% 边距防裁边
+  const cx = (info.min[0] + info.max[0]) / 2, cy = (info.min[1] + info.max[1]) / 2, cz = (info.min[2] + info.max[2]) / 2;
+  const project = (p: V3): [number, number, number] => {
+    const x = p[0] - cx, y = p[1] - cy, z = p[2] - cz;
+    return [W / 2 + (x * right[0] + y * right[1] + z * right[2]) * scale,
+            H / 2 - (x * up[0] + y * up[1] + z * up[2]) * scale,
+            x * dir[0] + y * dir[1] + z * dir[2]];
+  };
+
+  const buf = new Uint8Array(W * H * 3);
+  const zbuf = new Float64Array(W * H).fill(-Infinity);
+  for (let i = 0; i < W * H; i++) { buf[i * 3] = 246; buf[i * 3 + 1] = 248; buf[i * 3 + 2] = 251; }
+
+  const lights: Array<{ d: V3; w: number }> = [{ d: [0.35, 0.45, 0.82], w: 0.72 }, { d: [-0.6, -0.35, 0.72], w: 0.28 }];
+  const toCam = (v: V3): V3 => [
+    v[0] * right[0] + v[1] * right[1] + v[2] * right[2],
+    v[0] * up[0] + v[1] * up[1] + v[2] * up[2],
+    v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2],
+  ];
+
+  for (const [a, b, c] of tris) {
+    const pa = project(a), pb = project(b), pc = project(c);
+    const area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+    if (Math.abs(area) < 1e-9) continue;
+    const nWorld: V3 = [
+      (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+      (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+    ];
+    const nl = Math.hypot(nWorld[0], nWorld[1], nWorld[2]) || 1;
+    const nc = toCam([nWorld[0] / nl, nWorld[1] / nl, nWorld[2] / nl]);
+    if (nc[2] <= 0.001) continue;
+
+    let lum = 0.14;
+    for (const l of lights) {
+      const ll = Math.hypot(l.d[0], l.d[1], l.d[2]);
+      const ndotl = Math.max(0, (nc[0] * l.d[0] + nc[1] * l.d[1] + nc[2] * l.d[2]) / (ll * Math.hypot(l.d[0], l.d[1], l.d[2])));
+      lum += l.w * ndotl;
+    }
+    lum = Math.min(1.15, lum);
+    const r = Math.round(Math.min(255, 188 * lum)), g = Math.round(Math.min(255, 198 * lum)), bl = Math.round(Math.min(255, 212 * lum));
+
+    const minX = Math.max(0, Math.floor(Math.min(pa[0], pb[0], pc[0])));
+    const maxX = Math.min(W - 1, Math.ceil(Math.max(pa[0], pb[0], pc[0])));
+    const minY = Math.max(0, Math.floor(Math.min(pa[1], pb[1], pc[1])));
+    const maxY = Math.min(H - 1, Math.ceil(Math.max(pa[1], pb[1], pc[1])));
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const px = x + 0.5, py = y + 0.5;
+        const w0 = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
+        const w1 = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
+        const w2 = 1 - w0 - w1;
+        if (w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5) continue;
+        const z = w0 * pa[2] + w1 * pb[2] + w2 * pc[2];
+        const idx = y * W + x;
+        if (z > zbuf[idx]!) {
+          zbuf[idx] = z;
+          buf[idx * 3] = r; buf[idx * 3 + 1] = g; buf[idx * 3 + 2] = bl;
+        }
+      }
+    }
+  }
+
+  const crcTable = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (b: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of b) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const raw = Buffer.alloc(H * (1 + W * 3));
+  for (let y = 0; y < H; y++) {
+    const rowStart = y * (1 + W * 3);
+    raw[rowStart] = 0;
+    for (let x = 0; x < W; x++) {
+      const s = (y * W + x) * 3, d = rowStart + 1 + x * 3;
+      raw[d] = buf[s]!; raw[d + 1] = buf[s + 1]!; raw[d + 2] = buf[s + 2]!;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(raw, { level: 6 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  mkdirSync(outDir, { recursive: true });
+  const tmpPng = path.join(outDir, `${name}.png`);
+  const outWebp = path.join(outDir, `${name}.webp`);
+  writeFileSync(tmpPng, png);
+  execFileSync("cwebp", ["-quiet", "-q", "85", tmpPng, "-o", outWebp]);
+  rmSync(tmpPng);
+}

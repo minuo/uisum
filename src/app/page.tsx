@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { searchPublishedAssets } from "@/lib/search";
+import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,17 @@ export default async function HomePage({ searchParams }: PageProps) {
     ? await searchPublishedAssets({ q, format, take: 48 })
     : await prisma.asset.findMany({
         where: { status: "published" },
-        select: { id: true, slug: true, title: true, summary: true, kind: true, publishedAt: true },
+        select: { id: true, slug: true, title: true, summary: true, kind: true, publishedAt: true, preview: { select: { sheets: true } } },
         orderBy: { publishedAt: "desc" },
-        take: 24,
+        take: 48,
       }).then((rows) => rows.map((r) => ({ ...r, id: r.id.toString() })));
+
+  const slugs = assets.map((a) => a.slug);
+  const thumbRows = await prisma.assetPreview.findMany({
+    where: { asset: { slug: { in: slugs } } },
+    select: { sheets: true, asset: { select: { slug: true } } },
+  });
+  const thumbBySlug = new Map(thumbRows.map((r) => [r.asset.slug, firstPreviewImageUrl(r)]));
 
   return (
     <div className="space-y-6">
@@ -64,11 +72,14 @@ export default async function HomePage({ searchParams }: PageProps) {
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {assets.map((asset) => (
-            <a key={asset.id.toString()} href={`/assets/${asset.slug}/`} className="group rounded-lg border border-slate-200 bg-white p-4 transition hover:border-slate-400">
-              <span className="mb-2 inline-block rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{asset.kind === "3d" ? "3D 模型" : "2D 图纸"}</span>
-              <h2 className="text-sm font-medium group-hover:underline">{asset.title}</h2>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-500">{asset.summary}</p>
-            </a>
+            <AssetCard
+              key={asset.slug}
+              slug={asset.slug}
+              title={asset.title}
+              summary={asset.summary}
+              kind={asset.kind}
+              thumbUrl={thumbBySlug.get(asset.slug) ?? null}
+            />
           ))}
         </div>
       )}

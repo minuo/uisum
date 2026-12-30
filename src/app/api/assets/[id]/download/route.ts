@@ -58,21 +58,29 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const gate = canDownload(asset, subjectId);
   if (!gate.allow) return apiError(request, 402, gate.code, "积分不足");
 
-  const idempotencyKey = request.headers.get("idempotency-key") ?? undefined;
+  const rawIdem = request.headers.get("idempotency-key");
+  if (rawIdem !== null && !/^[A-Za-z0-9._:-]{1,64}$/.test(rawIdem)) {
+    return apiError(request, 400, "INVALID_PARAM", "Idempotency-Key 仅允许 1–64 位字母数字或 . _ : -");
+  }
+  const idempotencyKey = rawIdem ?? undefined;
   await ensureSubjectAlias(subjectId);
 
-  // 5. 凭证签发（带 Idempotency-Key 时复用有效凭证）
+  // 5. 凭证签发（带 Idempotency-Key 时复用有效凭证；并发撞部分唯一索引时重查，避免 500）
+  const findValidGrant = () =>
+    idempotencyKey
+      ? prisma.downloadGrant.findFirst({
+          where: { subjectId, assetId, idempotencyKey, expiresAt: { gt: new Date() } },
+          orderBy: { createdAt: "desc" },
+        })
+      : Promise.resolve(null);
+
   let token: string;
-  if (idempotencyKey) {
-    // uq_download_grants_idem 是 PG 部分唯一索引，Prisma 不生成对应 whereUnique 字段，用 findFirst。
-    const existing = await prisma.downloadGrant.findFirst({
-      where: { subjectId, assetId, idempotencyKey, expiresAt: { gt: new Date() } },
-      orderBy: { createdAt: "desc" },
-    });
-    if (existing && existing.expiresAt > new Date()) {
-      token = existing.token;
-    } else {
-      token = crypto.randomUUID().replace(/-/g, "");
+  const existing = await findValidGrant();
+  if (existing) {
+    token = existing.token;
+  } else {
+    token = crypto.randomUUID().replace(/-/g, "");
+    try {
       await prisma.downloadGrant.create({
         data: {
           token,
@@ -83,18 +91,19 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           expiresAt: new Date(Date.now() + 600_000),
         },
       });
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (idempotencyKey && code === "P2002") {
+        const raced = await findValidGrant();
+        if (!raced) throw error;
+        token = raced.token;
+      } else if (code === "P2003") {
+        // 并发下架/删除导致外键失效，返回明确业务错误而非未捕获 500
+        return apiError(request, 409, "ASSET_NOT_PUBLISHED", "资源已下架或不存在，请刷新页面");
+      } else {
+        throw error;
+      }
     }
-  } else {
-    token = crypto.randomUUID().replace(/-/g, "");
-    await prisma.downloadGrant.create({
-      data: {
-        token,
-        assetId,
-        blobSha256: file.blobSha256,
-        subjectId,
-        expiresAt: new Date(Date.now() + 600_000),
-      },
-    });
   }
 
   // 6. 私有桶签名 URL（10 分钟）；附带语义化下载文件名供 Content-Disposition 使用

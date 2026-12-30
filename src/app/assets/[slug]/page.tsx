@@ -4,6 +4,7 @@ import { prisma, toJsonId } from "@/lib/prisma";
 import { env, publicAssetUrl } from "@/lib/env";
 import { getAffiliateChannels } from "@/lib/affiliate";
 import { DownloadButton } from "@/components/download-button";
+import { AdSlot } from "@/components/ad-slot";
 
 export const dynamic = "force-dynamic";
 
@@ -152,6 +153,11 @@ export default async function AssetDetailPage({ params }: PageProps) {
             <p>来源：{asset.sourceStatement}</p>
             <p>授权：{asset.licenseStatement}</p>
             {asset.sourceUrl && <a href={asset.sourceUrl} rel="nofollow noopener" target="_blank" className="text-blue-700 underline">原始出处</a>}
+            <div className="pt-1">
+              <a href={`/legal/takedown/?target=${encodeURIComponent(`/assets/${asset.slug}/`)}`} className="text-slate-400 hover:text-slate-600 hover:underline">
+                侵权投诉 / 权利异议
+              </a>
+            </div>
           </div>
 
           {affiliateChannels.length > 0 && (
@@ -171,6 +177,8 @@ export default async function AssetDetailPage({ params }: PageProps) {
               ))}
             </div>
           )}
+
+          <AdSlot slot="detail-sidebar" className="mt-2" />
         </aside>
       </div>
     </article>
