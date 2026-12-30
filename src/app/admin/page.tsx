@@ -174,8 +174,6 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<AdminTab>("stats");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [railHover, setRailHover] = useState(false);
-  const [railFocus, setRailFocus] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingTakedowns, setPendingTakedowns] = useState(0);
   const [filterCategory, setFilterCategory] = useState("");
@@ -275,8 +273,6 @@ export default function AdminPage() {
 
   function setSidebarCollapsedPersist(next: boolean) {
     setSidebarCollapsed(next);
-    setRailHover(false);
-    setRailFocus(false);
     try {
       window.localStorage.setItem("uisum_admin_nav_collapsed", next ? "1" : "0");
     } catch {
@@ -876,7 +872,6 @@ export default function AdminPage() {
 
   // 移动端抽屉打开时始终按展开态渲染（避免桌面折叠记忆导致移动抽屉只剩图标）
   const compactNav = sidebarCollapsed && !mobileNavOpen;
-  const showRailExpand = railHover || railFocus;
 
   return (
     <div className="adm-page">
@@ -889,57 +884,35 @@ export default function AdminPage() {
         className={`adm-sidebar${sidebarCollapsed ? " collapsed" : ""}${mobileNavOpen ? " mobile-open" : ""}`}
         data-collapsed={sidebarCollapsed ? "true" : "false"}
         aria-label="后台主导航"
-        onMouseEnter={() => { if (compactNav) setRailHover(true); }}
-        onMouseLeave={() => setRailHover(false)}
       >
         <div className="adm-sidebar-top">
-          <div
-            className={`adm-sidebar-brand${compactNav ? " compact" : ""}`}
-            onFocus={() => { if (compactNav) setRailFocus(true); }}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRailFocus(false);
-            }}
-          >
-            {!compactNav ? (
-              <>
-                <span className="adm-sidebar-logo">U</span>
-                <div>
-                  <div className="adm-sidebar-title">UISUM 控制台</div>
-                  <div className="adm-sidebar-sub">Admin Console</div>
-                </div>
-                <div className="adm-brand-actions">
-                  <button
-                    type="button"
-                    className="adm-side-collapse-top"
-                    aria-label="收起侧栏"
-                    title="收起侧栏"
-                    onClick={() => setSidebarCollapsedPersist(true)}
-                  >
-                    <AdminNavIcon name="collapse" />
-                  </button>
-                  <button
-                    type="button"
-                    className="adm-mobile-close-btn"
-                    aria-label="关闭导航菜单"
-                    title="关闭导航菜单"
-                    onClick={() => setMobileNavOpen(false)}
-                  >
-                    <AdminNavIcon name="close" />
-                  </button>
-                </div>
-              </>
-            ) : showRailExpand ? (
+          <div className={`adm-sidebar-brand${compactNav ? " compact" : ""}`}>
+            <a
+              href="/"
+              target="_blank"
+              rel="noreferrer"
+              className={`adm-sidebar-brand-link${compactNav ? " compact" : ""}`}
+              title="打开前台首页（新窗口）"
+              aria-label="打开前台首页"
+            >
+              <span className="adm-sidebar-logo">U</span>
+              {!compactNav && (
+                <span>
+                  <span className="adm-sidebar-title">UISUM 控制台</span>
+                  <span className="adm-sidebar-sub">Admin Console</span>
+                </span>
+              )}
+            </a>
+            {!compactNav && (
               <button
                 type="button"
-                className="adm-brand-expand-btn"
-                aria-label="展开侧栏"
-                title="展开侧栏"
-                onClick={() => setSidebarCollapsedPersist(false)}
+                className="adm-mobile-close-btn"
+                aria-label="关闭导航菜单"
+                title="关闭导航菜单"
+                onClick={() => setMobileNavOpen(false)}
               >
-                <AdminNavIcon name="expand" />
+                <AdminNavIcon name="close" />
               </button>
-            ) : (
-              <span className="adm-sidebar-logo">U</span>
             )}
           </div>
           {!compactNav && <div className="adm-nav-group-label">工作台</div>}
@@ -995,6 +968,7 @@ export default function AdminPage() {
               type="button"
               className="adm-topbar-collapse-btn"
               aria-label="切换侧栏折叠"
+              aria-expanded={!sidebarCollapsed}
               title={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
               onClick={toggleSidebarCollapsed}
             >
