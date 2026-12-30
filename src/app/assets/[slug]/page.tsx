@@ -182,11 +182,17 @@ export default async function AssetDetailPage({ params }: PageProps) {
         <aside className="lg:col-span-5 xl:col-span-4">
           <div className="space-y-4 lg:sticky lg:top-24">
             <div className="space-y-4 rounded-2xl border border-[#eceef0] bg-white p-5 shadow-[0_6px_24px_rgba(24,25,28,0.04)] sm:p-6">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
                 <span className="rounded-md bg-brand-soft px-2 py-0.5 font-medium text-brand">
                   {asset.kind === "3d" ? "3D 模型" : "2D 图纸"}
                 </span>
                 <span className="rounded-md bg-[#f3f4f6] px-2 py-0.5 text-[#6b7280]">免费 · 免登录</span>
+                <a
+                  href={`/legal/takedown/?target=${encodeURIComponent(`/assets/${asset.slug}/`)}`}
+                  className="ml-auto shrink-0 text-[11px] text-[#9ca3af] transition hover:text-[#6b7280] hover:underline"
+                >
+                  侵权投诉 / 权利异议
+                </a>
               </div>
 
               <h1 className="text-xl font-bold leading-snug text-ink">{asset.title}</h1>
@@ -220,15 +226,6 @@ export default async function AssetDetailPage({ params }: PageProps) {
                 <p className="pt-0.5 text-[11px] leading-relaxed text-[#9ca3af]">
                   点击后由服务端签发 10 分钟有效的私有下载链接，文件自动命名为规范型号。
                 </p>
-              </div>
-
-              <div className="border-t border-[#f3f4f6] pt-3 text-right">
-                <a
-                  href={`/legal/takedown/?target=${encodeURIComponent(`/assets/${asset.slug}/`)}`}
-                  className="text-[11px] text-[#9ca3af] transition hover:text-[#6b7280] hover:underline"
-                >
-                  侵权投诉 / 权利异议
-                </a>
               </div>
             </div>
 
