@@ -97,10 +97,15 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     });
   }
 
-  // 6. 私有桶签名 URL（10 分钟）
+  // 6. 私有桶签名 URL（10 分钟）；附带语义化下载文件名供 Content-Disposition 使用
+  const downloadFilename = `${asset.slug}.${file.format}`;
   let downloadUrl: string;
   try {
     downloadUrl = signUrl(file.blob.storageKey, "private", 600).url;
+    if (downloadUrl.includes("/api/blobs/private/")) {
+      const sep = downloadUrl.includes("?") ? "&" : "?";
+      downloadUrl = `${downloadUrl}${sep}filename=${encodeURIComponent(downloadFilename)}`;
+    }
   } catch (error) {
     console.error("[download] 签名失败", error);
     return apiError(request, 500, "SIGNING_FAILED", "签名服务异常");
@@ -125,7 +130,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     download_url: downloadUrl,
     expires_in: 600,
     grant_token: token,
-    filename: `${asset.slug}.${file.format}`,
+    filename: downloadFilename,
     format: file.format,
     byte_size: Number(file.blob.byteSize),
     sha256: file.blobSha256,

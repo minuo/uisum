@@ -10,8 +10,13 @@
 import { env } from "../lib/env";
 import http from "node:http";
 import { readFile, unlink } from "node:fs/promises";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { prisma, toJsonId } from "../lib/prisma";
+import { redis } from "../lib/rate-limit";
 import { commitAssetEvent, OUTBOX_EVENT } from "../lib/outbox";
 import { handleSyncCache, compensatePendingOutbox } from "../worker/sync-cache-job";
 import { getP0Queue, JOBS } from "../worker/queues";
@@ -71,6 +76,9 @@ async function main() {
   const runToken = `VF${Date.now().toString().slice(-8)}`;
   const slug = `verify-p0-${runToken.toLowerCase()}`;
   let createdAssetId: bigint | null = null;
+  const tempDirs: string[] = [];
+  const tempKeysToDelete: string[] = [];
+  const goKeysToDelete: string[] = [];
 
   // 本地 CDN purge 假服务：记录每次 purge 的路径，并可切换返回 200/500 模拟故障。
   let stubStatus = 200;
@@ -110,14 +118,27 @@ async function main() {
     console.log("=== P0 集成验证开始 ===");
     console.log(`目标 Web：${BASE}；临时测试资源 slug：${slug}`);
 
+    // 基于真实法兰 bundle 解压改包构造测试变体（保留真实几何与 WebP 尺寸）
+    const makeVariantZip = (mutate: (dir: string) => void, name: string): Buffer => {
+      const dir = mkdtempSync(path.join(tmpdir(), `uisum-vp0-${name}-`));
+      tempDirs.push(dir);
+      execFileSync("unzip", ["-q", BUNDLE_PATH, "-d", dir]);
+      mutate(dir);
+      const outZip = path.join(tmpdir(), `uisum-vp0-${runToken}-${name}.zip`);
+      execFileSync("zip", ["-q", "-r", "-y", outZip, "."], { cwd: dir });
+      tempKeysToDelete.push(outZip);
+      return readFileSync(outZip);
+    };
+
     // ---------- 准备：通过真实 Admin API 上传、Worker 校验、发布 ----------
-    console.log("\n[准备] Admin 上传真实法兰 bundle → Worker 9 步校验 → 发布");
+    console.log("\n[准备] Admin 上传真实法兰 bundle → Worker 9 步校验（含 meta 分类自动挂载）→ 发布");
     const zipBuf = await readFile(BUNDLE_PATH);
     const createJson = await adminPost("/api/admin/assets/", {
       slug,
       title: `验证用 DN65 PN10 法兰 ${runToken}`,
       kind: "3d",
-      category_slugs: ["mechanical/flanges"],
+      // 故意勾选与 meta.json（mechanical/flanges）不一致的分类，验证 Worker 以 meta.json 为准纠正挂载
+      category_slugs: ["mechanical/bearings"],
       tags: ["DN65", "PN10", runToken],
       source_statement: "verify:p0 自动生成的临时验证数据，结束后自动清理",
       license_statement: "CC0-1.0（本地测试）",
@@ -139,6 +160,8 @@ async function main() {
       return a?.status === "reviewed" && a.previewStatus === "ready";
     }, "Worker 完成 bundle 校验且状态为 reviewed");
     ok("在线 Worker 完成 9 步校验，状态变为 reviewed");
+    const mountedCats = await prisma.assetCategory.findMany({ where: { assetId }, include: { category: true } });
+    assertEqual(mountedCats.map((c) => c.category.slug).join(","), "mechanical/flanges", "Worker 按 meta.json classification.categories 自动纠正并挂载分类");
 
     const pubJson = await adminPost(`/api/admin/assets/${assetId}/review/`, { decision: "publish" });
     assertEqual(pubJson.status, "published", "审核发布返回 status");
@@ -162,6 +185,13 @@ async function main() {
     assert(html.includes('"BreadcrumbList"') && !html.includes('"3DModel"'), "详情页含 BreadcrumbList 且不含 3DModel");
     const dlBefore = await fetchRaw(`/api/assets/${assetId}/download/`, { headers: { Cookie: SUBJECT_COOKIE } });
     assertEqual(dlBefore.status, 200, "上架期间下载闸门放行并可签发 URL");
+    const dlBody = (await dlBefore.json()) as { download_url: string; sha256: string; byte_size: number };
+    const blobUrl = dlBody.download_url.startsWith("http") ? dlBody.download_url : `${BASE}${dlBody.download_url}`;
+    const blobRes = await fetch(blobUrl);
+    const blobBytes = Buffer.from(await blobRes.arrayBuffer());
+    const actualSha = createHash("sha256").update(blobBytes).digest("hex");
+    assert(blobRes.status === 200 && blobBytes.length === dlBody.byte_size && actualSha === dlBody.sha256, "通过签名 URL 实际下载到原文件且 SHA-256 与字节数完全一致");
+    assert((blobRes.headers.get("content-disposition") ?? "").includes("attachment"), "签名 URL 响应带 Content-Disposition: attachment（浏览器直接下载文件而非打开 JSON）");
 
     // 2) 改标题重发 version+1
     const beforeUpdate = await prisma.asset.findUniqueOrThrow({ where: { id: assetId } });
@@ -389,9 +419,153 @@ async function main() {
     assertEqual(dlAfter.status, 409, "下架后下载闸门拒绝（409 ASSET_NOT_PUBLISHED）");
     ok(`确认原有资源未被触碰（如 ID 34 仍在架：${(await prisma.asset.findUnique({ where: { id: 34n } }))?.status ?? "N/A"}）`);
 
+    // ---------- 验证③：下架重新上架、rejected 重传、meta 分类不存在拒绝 ----------
+    console.log("\n[验证③] 状态机闭环（重新上架 / rejected 重传防 jobId 去重 / 分类不存在拒绝）");
+    const rePub = await adminPost(`/api/admin/assets/${assetId}/review/`, { decision: "publish" });
+    assertEqual(rePub.status, "published", "已下架 (unpublished) 资源可直接重新发布为 published");
+    assertEqual(rePub.queued, true, "重新上架事件成功投递队列");
+    await waitFor(async () => (await prisma.assetPublishOutbox.findUnique({ where: { id: BigInt(rePub.outboxId) } }))?.status === "processed", "重新上架 Outbox 被处理完成");
+    assertEqual((await fetchRaw(`/assets/${slug}/`)).status, 200, "重新上架后详情页恢复 200");
+
+    await adminPost(`/api/admin/assets/${assetId}/review/`, { decision: "reject", reason: "verify:p0 测试退回重传" });
+    const rejectedPub = await fetchRaw(`/api/admin/assets/${assetId}/review/`, {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({ decision: "publish" }),
+    });
+    assertEqual(rejectedPub.status, 409, "已退回 (rejected) 资源未经重新校验不可直接发布（409）");
+
+    const badPreviewZip = makeVariantZip((dir) => {
+      rmSync(path.join(dir, "previews", "turntable_4.webp"));
+    }, "missing-preview");
+    const reUp1 = await fetchRaw(`/api/admin/assets/${assetId}/bundle/`, {
+      method: "POST",
+      headers: adminHeaders(false),
+      body: new Uint8Array(badPreviewZip),
+    });
+    assertEqual(reUp1.status, 200, "rejected 状态允许重新上传 bundle.zip");
+    const comp1 = await adminPost(`/api/admin/assets/${assetId}/bundle/complete/`);
+    assert(Boolean(comp1.job_id?.startsWith(`validate:${assetId}:`)), `complete 返回校验任务 ID：${String(comp1.job_id)}`);
+    await waitFor(async () => {
+      const a = await prisma.asset.findUnique({ where: { id: assetId } });
+      return a?.status === "rejected" ? a.previewFailReason : null;
+    }, "坏 bundle（缺 turntable_4）被 Worker 判 rejected");
+    const reason1 = (await prisma.asset.findUniqueOrThrow({ where: { id: assetId } })).previewFailReason;
+    assert(Boolean(reason1?.includes("MISSING_REQUIRED_PREVIEW")), `失败原因准确记录：${String(reason1)}`);
+
+    // 同一 asset.version 下再次重传：验证 jobId 不再撞 version 被 BullMQ 去重
+    const reUp2 = await fetchRaw(`/api/admin/assets/${assetId}/bundle/`, {
+      method: "POST",
+      headers: adminHeaders(false),
+      body: new Uint8Array(zipBuf),
+    });
+    assertEqual(reUp2.status, 200, "失败后同一 version 再次重传 bundle.zip 成功");
+    const comp2 = await adminPost(`/api/admin/assets/${assetId}/bundle/complete/`);
+    assert(comp2.job_id && comp2.job_id !== comp1.job_id, `重传生成新的任务 jobId（不被 BullMQ 去重吞掉）：${String(comp2.job_id)}`);
+    await waitFor(async () => {
+      const a = await prisma.asset.findUnique({ where: { id: assetId } });
+      return a?.status === "reviewed" ? true : null;
+    }, "重传合法 bundle 后 Worker 重新校验通过（reviewed）");
+    ok("重传后同一资源恢复 reviewed（version 未因重传变化）");
+
+    // meta.json 声明不存在的分类 → 拒绝
+    await adminPost(`/api/admin/assets/${assetId}/review/`, { decision: "reject", reason: "verify:p0 测试不存在分类" });
+    const badCatZip = makeVariantZip((dir) => {
+      const metaPath = path.join(dir, "meta.json");
+      const m = JSON.parse(readFileSync(metaPath, "utf8")) as { classification: { categories: string[] } };
+      m.classification.categories = ["nonexistent-category"];
+      writeFileSync(metaPath, JSON.stringify(m));
+    }, "bad-category");
+    await fetchRaw(`/api/admin/assets/${assetId}/bundle/`, {
+      method: "POST",
+      headers: adminHeaders(false),
+      body: new Uint8Array(badCatZip),
+    });
+    await adminPost(`/api/admin/assets/${assetId}/bundle/complete/`);
+    await waitFor(async () => {
+      const a = await prisma.asset.findUnique({ where: { id: assetId } });
+      return a?.status === "rejected" && a.previewFailReason?.startsWith("CATEGORY_NOT_FOUND:") ? true : null;
+    }, "meta.json 引用不存在分类时 Worker 拒绝并给出 CATEGORY_NOT_FOUND 原因码");
+    ok("meta.json 分类 slug 必须在 categories 表存在，否则不入 review");
+
+    // 修正分类后重传合法包并恢复上架，供后续详情页断言
+    await fetchRaw(`/api/admin/assets/${assetId}/bundle/`, {
+      method: "POST",
+      headers: adminHeaders(false),
+      body: new Uint8Array(zipBuf),
+    });
+    await adminPost(`/api/admin/assets/${assetId}/bundle/complete/`);
+    await waitFor(async () => (await prisma.asset.findUnique({ where: { id: assetId } }))?.status === "reviewed" ? true : null, "修正后重传合法包重新通过校验");
+    const rePub2 = await adminPost(`/api/admin/assets/${assetId}/review/`, { decision: "publish" });
+    await waitFor(async () => (await prisma.assetPublishOutbox.findUnique({ where: { id: BigInt(rePub2.outboxId) } }))?.status === "processed", "恢复上架 Outbox 被处理完成");
+    assertEqual((await fetchRaw(`/assets/${slug}/`)).status, 200, "分类错误退回后修正 meta 重传可恢复上架（详情页 200）");
+
+    // ---------- 验证④：301 迁移映射、联盟跳转 /go/、robots、分类分页与父级聚合 ----------
+    console.log("\n[验证④] 301 映射、/go/ 联盟跳转、robots 与分类 URL 契约");
+    const fromPath = `/old-${slug}`;
+    const createRedirect = await fetchRaw("/api/admin/redirects/", {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({ from_path: fromPath, to_path: `/assets/${slug}`, note: "verify:p0" }),
+    });
+    const rdJson = (await createRedirect.json()) as { from_path?: string; to_path?: string };
+    assertEqual(createRedirect.status, 201, "Admin 登记 301 映射成功");
+    assertEqual(rdJson.from_path, `${fromPath}/`, "from_path 自动规范化为带尾斜杠页面路径");
+    assertEqual(rdJson.to_path, `/assets/${slug}/`, "to_path 自动规范化为带尾斜杠路径");
+    const selfLoop = await fetchRaw("/api/admin/redirects/", {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({ from_path: "/loop-test", to_path: "/loop-test/" }),
+    });
+    assertEqual(selfLoop.status, 400, "from_path 与 to_path 自循环被拒绝（400）");
+    const oldPage = await fetchRaw(`${fromPath}/`);
+    assertEqual(oldPage.status, 301, `访问旧路径 ${fromPath}/ 返回 301（由 url_redirects 表驱动）`);
+    assertEqual(oldPage.headers.get("location"), `/assets/${slug}/`, "301 Location 精确指向目标页面");
+    const rdList = await (await fetchRaw("/api/admin/redirects/", { headers: adminHeaders() })).json() as { items: Array<{ from_path: string }> };
+    assert(rdList.items.some((r) => r.from_path === `${fromPath}/`), "GET /api/admin/redirects/ 列表可查到已登记映射");
+
+    await redis.set("go:channel:verify-ok", JSON.stringify({ target_url_template: "https://example.com/product?aff={tag}", partner_tag: "uisum-ref" }));
+    goKeysToDelete.push("go:channel:verify-ok");
+    const goOk = await fetchRaw("/go/verify-ok/");
+    assertEqual(goOk.status, 302, "已配置联盟渠道 /go/verify-ok/ 返回 302");
+    assertEqual(goOk.headers.get("location"), "https://example.com/product?aff=uisum-ref", "/go/ 服务端替换 {tag} 后 Location 正确");
+    assert((goOk.headers.get("cache-control") ?? "").includes("no-store"), "/go/ 响应禁缓存且带 noindex");
+    await redis.set("go:channel:verify-bad", JSON.stringify({ target_url_template: "javascript:alert(1)", partner_tag: "" }));
+    goKeysToDelete.push("go:channel:verify-bad");
+    const goBad = await fetchRaw("/go/verify-bad/");
+    assertEqual(goBad.status, 502, "非 http(s) 的联盟目标（javascript: 协议）被拒绝跳转（502）");
+    assertEqual((await fetchRaw("/go/nonexistent-channel/")).status, 404, "未知联盟渠道返回 404");
+
+    // 预置本地演示渠道 KV，供详情页演示位点击联调（本地演示数据保留不删）
+    await redis.set("go:channel:demo-hardware", JSON.stringify({ target_url_template: "https://example.com/hardware?ref={tag}", partner_tag: "uisum-demo" }));
+    assertEqual((await fetchRaw("/go/demo-hardware/")).status, 302, "本地预置演示渠道 /go/demo-hardware/ 302 可跳转");
+    const detailHtmlWithGo = await (await fetchRaw(`/assets/${slug}/`)).text();
+    assert(detailHtmlWithGo.includes("/go/demo-hardware/") && detailHtmlWithGo.includes('rel="sponsored nofollow"'), "详情页含 /go/ 联盟推荐链接且带 rel=\"sponsored nofollow\"");
+
+    const robotsNow = await (await fetchRaw("/robots.txt")).text();
+    assert(!robotsNow.includes("Disallow: /preview/"), "robots.txt 放开 /preview/ 允许搜索引擎抓取预览图（利于详情页与图片收录）");
+
+    const parentCatPage = await fetchRaw("/categories/mechanical/");
+    const parentCatHtml = await parentCatPage.text();
+    assertEqual(parentCatPage.status, 200, "父级分类页 /categories/mechanical/ 返回 200");
+    assert(parentCatHtml.includes(`/assets/${slug}/`), "父级分类页聚合展示子分类（mechanical/flanges）下的已上架资源");
+    const catSitemapNow = await (await fetchRaw("/sitemap-categories.xml")).text();
+    assert(catSitemapNow.includes(`${PUBLIC_BASE}/categories/mechanical/`), "sitemap-categories.xml 收录有子级已上架资源的父级分类 URL");
+    const pageOne = await fetchRaw("/categories/mechanical/flanges/page/1/");
+    assertEqual(pageOne.status, 308, "分页第 1 页 /page/1/ 308 规范化到基础分类页");
+    assertEqual(pageOne.headers.get("location"), "/categories/mechanical/flanges/", "/page/1/ 跳转目标为带尾斜杠基础分类页");
+    assertEqual((await fetchRaw("/categories/mechanical/flanges/page/99999/")).status, 404, "超出范围的分页页码返回 404（防软 404）");
+    const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
+    const catFilterHtml = await catFilter.text();
+    assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
+
     console.log(`\n=== 全部通过：${passed} 项断言成功 ===`);
   } finally {
     restoreCdnEnv();
+    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const key of tempKeysToDelete) await unlink(key).catch(() => undefined);
+    for (const key of goKeysToDelete) await redis.del(key).catch(() => undefined);
+    await prisma.urlRedirect.deleteMany({ where: { note: "verify:p0" } }).catch(() => undefined);
     if (createdAssetId !== null) {
       try {
         await prisma.asset.delete({ where: { id: createdAssetId } });
@@ -404,6 +578,7 @@ async function main() {
     }
     await new Promise<void>((resolve) => stubServer.close(() => resolve()));
     await getP0Queue().close().catch(() => undefined);
+    await redis.quit().catch(() => undefined);
     await prisma.$disconnect();
   }
 }

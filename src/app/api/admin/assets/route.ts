@@ -10,7 +10,7 @@ const createSchema = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   title: z.string().min(2).max(160),
   kind: z.enum(["3d", "2d"]),
-  category_slugs: z.array(z.string()).min(1).max(3),
+  category_slugs: z.array(z.string()).max(3).optional().default([]),
   summary: z.string().max(1000).optional(),
   tags: z.array(z.string().min(1).max(40)).max(20),
   source_statement: z.string().min(1),

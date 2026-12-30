@@ -7,20 +7,24 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const base = env.PUBLIC_BASE_URL.replace(/\/$/, "");
 
-  // 分类只收录"有已上架资源（含其父级路径）"的分类，避免空分类进 sitemap。
-  const counts = await prisma.$queryRaw<Array<{ slug: string; cnt: bigint }>>`
-    SELECT c.slug, COUNT(DISTINCT a.id) AS cnt
-    FROM categories c
-    JOIN asset_categories ac ON ac.category_id = c.id
-    JOIN assets a ON a.id = ac.asset_id AND a.status = 'published'
-    GROUP BY c.slug
-  `;
+  // 分类只收录"自身或子分类下有已上架资源"且真实存在的分类路径（含真实存在的父级路径）。
+  const [counts, allCategories] = await Promise.all([
+    prisma.$queryRaw<Array<{ slug: string; cnt: bigint }>>`
+      SELECT c.slug, COUNT(DISTINCT a.id) AS cnt
+      FROM categories c
+      JOIN asset_categories ac ON ac.category_id = c.id
+      JOIN assets a ON a.id = ac.asset_id AND a.status = 'published'
+      GROUP BY c.slug
+    `,
+    prisma.category.findMany({ select: { slug: true } }),
+  ]);
+  const existingSlugs = new Set(allCategories.map((c) => c.slug));
   const categorySlugs = new Set<string>();
   for (const row of counts) {
     if (Number(row.cnt) <= 0) continue;
     categorySlugs.add(row.slug);
-    const parts = row.slug.split("/");
-    if (parts.length > 1 && parts[0]) categorySlugs.add(parts[0]);
+    const parent = row.slug.split("/")[0];
+    if (parent && parent !== row.slug && existingSlugs.has(parent)) categorySlugs.add(parent);
   }
 
   // facet 落地页只收录白名单内、且当前确有已上架对应格式资源的路径；下架最后一个资源即移除。

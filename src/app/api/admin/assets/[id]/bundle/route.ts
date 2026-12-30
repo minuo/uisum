@@ -16,8 +16,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const assetId = BigInt(rawId);
   const asset = await prisma.asset.findUnique({ where: { id: assetId } });
   if (!asset) return apiError(request, 404, "ASSET_NOT_FOUND", "资源不存在");
-  if (asset.status !== "draft" && asset.status !== "rejected") {
-    return apiError(request, 409, "INVALID_STATE", "当前状态不可上传 bundle");
+  if (!["draft", "rejected", "unpublished"].includes(asset.status)) {
+    return apiError(request, 409, "INVALID_STATE", "仅草稿、已退回或已下架状态可（重）传 bundle");
   }
 
   const declared = Number(request.headers.get("content-length") ?? "0");

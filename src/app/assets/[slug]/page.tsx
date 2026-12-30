@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { env, publicAssetUrl } from "@/lib/env";
+import { getAffiliateChannels } from "@/lib/affiliate";
+import { DownloadButton } from "@/components/download-button";
 
 export const dynamic = "force-dynamic";
 
@@ -50,8 +52,9 @@ export default async function AssetDetailPage({ params }: PageProps) {
   }));
   const pdfKey = asset.preview?.pdfKey;
   const pdfUrl = pdfKey ? (pdfKey.startsWith("/preview/") ? publicAssetUrl(pdfKey) : publicAssetUrl(`/preview/${pdfKey}`)) : null;
-  const geometry = asset.meta as Record<string, any>;
+  const meta = asset.meta as Record<string, any>;
   const base = env.PUBLIC_BASE_URL.replace(/\/$/, "");
+  const affiliateChannels = getAffiliateChannels();
   const breadcrumb = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -114,26 +117,30 @@ export default async function AssetDetailPage({ params }: PageProps) {
         <aside className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
           <div className="space-y-2">
             <h2 className="text-sm font-semibold">下载变体</h2>
-            {asset.files.map((file) => (
-              <a
-                key={file.id.toString()}
-                href={`/api/assets/${toJsonId(asset.id)}/download/?variant=${encodeURIComponent(file.variantName)}`}
-                className="flex items-center justify-between rounded border border-slate-200 px-3 py-2 text-sm hover:border-slate-400"
-              >
-                <span className="font-medium uppercase">{file.format}</span>
-                <span className="text-xs text-slate-500">{(Number(file.blob.byteSize) / 1024 / 1024).toFixed(2)} MB</span>
-              </a>
-            ))}
+            {asset.files.map((file) => {
+              const bytes = Number(file.blob.byteSize);
+              const sizeLabel = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+              return (
+                <DownloadButton
+                  key={file.id.toString()}
+                  assetId={toJsonId(asset.id)}
+                  variantName={file.variantName}
+                  format={file.format}
+                  sizeLabel={sizeLabel}
+                />
+              );
+            })}
+            <p className="text-xs text-slate-500">点击后由服务端签发 10 分钟有效的私有下载链接。</p>
           </div>
 
           <div className="space-y-2 border-t border-slate-200 pt-4">
             <h2 className="text-sm font-semibold">技术参数</h2>
             <dl className="space-y-1 text-xs text-slate-600">
-              <div>单位：{asset.files[0]?.unit ?? geometry?.units ?? "—"}</div>
-              <div>面数：{asset.files[0]?.polyCount ?? geometry?.geometry?.poly_count ?? "—"}</div>
-              <div>包围盒：{Array.isArray(geometry?.geometry?.bbox) ? geometry.geometry.bbox.join(" × ") : "—"}</div>
-              <div>水密性：{asset.files[0]?.isWatertight === null ? "—" : asset.files[0]?.isWatertight ? "是" : "否"}</div>
-              <div>可打印性：{asset.files[0]?.isPrintable === null ? "—" : asset.files[0]?.isPrintable ? "是" : "否"}</div>
+              <div>单位：{asset.files[0]?.unit ?? meta?.units ?? "—"}</div>
+              <div>面数：{asset.files[0]?.polyCount ?? meta?.geometry?.poly_count ?? "—"}</div>
+              <div>包围盒：{Array.isArray(meta?.geometry?.bbox) ? meta.geometry.bbox.join(" × ") : "—"}</div>
+              <div>水密性：{asset.files[0]?.isWatertight == null ? "—" : asset.files[0].isWatertight ? "是" : "否"}</div>
+              <div>可打印性：{asset.files[0]?.isPrintable == null ? "—" : asset.files[0].isPrintable ? "是" : "否"}</div>
               {asset.files.map((f) => (
                 <div key={f.id.toString()}>{f.format.toUpperCase()}：{f.software ?? "—"} {f.softwareVersion ?? ""}</div>
               ))}
@@ -144,8 +151,26 @@ export default async function AssetDetailPage({ params }: PageProps) {
             <h2 className="text-sm font-semibold text-slate-900">来源与授权</h2>
             <p>来源：{asset.sourceStatement}</p>
             <p>授权：{asset.licenseStatement}</p>
-            {asset.sourceUrl && <a href={asset.sourceUrl} rel="sponsored nofollow" target="_blank" className="text-blue-700 underline">原始出处</a>}
+            {asset.sourceUrl && <a href={asset.sourceUrl} rel="nofollow noopener" target="_blank" className="text-blue-700 underline">原始出处</a>}
           </div>
+
+          {affiliateChannels.length > 0 && (
+            <div className="space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600">
+              <h2 className="text-sm font-semibold text-slate-900">相关工具与配件</h2>
+              {affiliateChannels.map((ch) => (
+                <a
+                  key={ch.id}
+                  href={`/go/${ch.id}/`}
+                  rel="sponsored nofollow"
+                  target="_blank"
+                  className="block rounded border border-slate-200 px-3 py-2 hover:border-slate-400"
+                >
+                  <span className="font-medium text-slate-800">{ch.title} ↗</span>
+                  {ch.desc && <span className="mt-0.5 block text-slate-500">{ch.desc}</span>}
+                </a>
+              ))}
+            </div>
+          )}
         </aside>
       </div>
     </article>

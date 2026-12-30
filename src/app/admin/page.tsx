@@ -131,7 +131,12 @@ export default function AdminPage() {
   const [csrf, setCsrf] = useState("");
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"assets" | "upload">("assets");
+  const [tab, setTab] = useState<"assets" | "upload" | "redirects">("assets");
+  const [reuploadTarget, setReuploadTarget] = useState<{ asset_id: number; slug: string } | null>(null);
+  const [redirects, setRedirects] = useState<Array<{ id: number; from_path: string; to_path: string; http_status: number; note: string | null }>>([]);
+  const [rdFrom, setRdFrom] = useState("");
+  const [rdTo, setRdTo] = useState("");
+  const [rdNote, setRdNote] = useState("");
 
   const [assets, setAssets] = useState<AssetRow[]>([]);
   const [allAssets, setAllAssets] = useState<AssetRow[]>([]);
@@ -277,27 +282,32 @@ export default function AdminPage() {
     }
     setBusy(true);
     setStepFailed(false);
-    setStepIndex(0);
-    setMsg({ type: "info", text: "步骤 1/4：创建资源草稿…" });
+    setStepIndex(reuploadTarget ? 1 : 0);
+    setMsg({ type: "info", text: reuploadTarget ? `重传模式：复用现有资源 #${reuploadTarget.asset_id}（不新建草稿）…` : "步骤 1/4：创建资源草稿…" });
     try {
-      const createRes = await fetch(`${API}/assets/`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug,
-          title,
-          summary,
-          kind,
-          category_slugs: catSlugs,
-          tags: tags.split(/[,，\s]+/).filter(Boolean).slice(0, 20),
-          source_statement: sourceStmt,
-          license_statement: licenseStmt,
-        }),
-      });
-      const created = await readJson(createRes);
-      if (!createRes.ok) throw new Error(errorMessage(createRes, created));
-      const assetId = Number(created.asset_id);
+      let assetId: number;
+      if (reuploadTarget) {
+        assetId = reuploadTarget.asset_id;
+      } else {
+        const createRes = await fetch(`${API}/assets/`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slug,
+            title,
+            summary,
+            kind,
+            category_slugs: catSlugs,
+            tags: tags.split(/[,，\s]+/).filter(Boolean).slice(0, 20),
+            source_statement: sourceStmt,
+            license_statement: licenseStmt,
+          }),
+        });
+        const created = await readJson(createRes);
+        if (!createRes.ok) throw new Error(errorMessage(createRes, created));
+        assetId = Number(created.asset_id);
+      }
 
       setStepIndex(1);
       setMsg({ type: "info", text: `步骤 2/4：上传 ${file.name} 到资源 #${assetId}…` });
@@ -336,7 +346,11 @@ export default function AdminPage() {
       await loadList("", "");
       if (detail.status === "reviewed") {
         setStepIndex(4);
-        setMsg({ type: "ok", text: `资源 #${assetId} 校验通过，已加入待审核列表（已为你展开详情，确认无误点「发布」）。` });
+        setMsg({
+          type: "ok",
+          text: `资源 #${assetId} ${reuploadTarget ? "重传并" : ""}校验通过，已按 meta.json 同步标题与分类并进入待审核（已展开详情，确认无误点「发布」）。`,
+        });
+        setReuploadTarget(null);
         setFile(null);
         setSlug("");
         setTitle("");
@@ -624,7 +638,20 @@ export default function AdminPage() {
           </div>
           <nav className="adm-tabs">
             <button type="button" className={`adm-tab${tab === "assets" ? " active" : ""}`} onClick={() => setTab("assets")}>资源管理</button>
-            <button type="button" className={`adm-tab${tab === "upload" ? " active" : ""}`} onClick={() => setTab("upload")}>上传新资源</button>
+            <button type="button" className={`adm-tab${tab === "upload" ? " active" : ""}`} onClick={() => { setReuploadTarget(null); setTab("upload"); }}>上传新资源</button>
+            <button
+              type="button"
+              className={`adm-tab${tab === "redirects" ? " active" : ""}`}
+              onClick={() => {
+                setTab("redirects");
+                fetch(`${API}/redirects/`, { credentials: "same-origin" })
+                  .then((r) => r.json())
+                  .then((d) => setRedirects(d.items ?? []))
+                  .catch(() => undefined);
+              }}
+            >
+              301 映射
+            </button>
           </nav>
           <div className="adm-header-links">
             <a href="/" target="_blank" rel="noreferrer">前台首页 ↗</a>
@@ -699,7 +726,7 @@ export default function AdminPage() {
                   {loadingList ? "刷新中…" : "刷新"}
                 </button>
                 <div className="adm-bar-spacer" />
-                <button className="adm-btn adm-btn-primary" onClick={() => setTab("upload")}>+ 上传 bundle.zip</button>
+                <button className="adm-btn adm-btn-primary" onClick={() => { setReuploadTarget(null); setTab("upload"); }}>+ 上传 bundle.zip</button>
               </div>
 
               <div className="adm-table-wrap">
@@ -767,6 +794,18 @@ export default function AdminPage() {
                                     <button className="adm-btn adm-btn-danger adm-btn-sm" disabled={busy} onClick={() => openReasonModal(row, "unpublish")}>下架</button>
                                   </>
                                 )}
+                                {row.status === "unpublished" && (
+                                  <button className="adm-btn adm-btn-primary adm-btn-sm" disabled={busy} onClick={() => runPublishLike(row, "publish")}>重新上架</button>
+                                )}
+                                {["draft", "rejected", "unpublished"].includes(row.status) && (
+                                  <button
+                                    className="adm-btn adm-btn-sm"
+                                    title="往该资源重新上传 bundle.zip 并重新校验（不新建资源）"
+                                    onClick={() => { setReuploadTarget({ asset_id: row.asset_id, slug: row.slug }); setFile(null); setStepIndex(-1); setStepFailed(false); setTab("upload"); }}
+                                  >
+                                    重传
+                                  </button>
+                                )}
                                 <button
                                   className="adm-btn adm-btn-sm"
                                   onClick={() => setEditState({ row, title: row.title, summary: row.summary ?? "", tags: (row.tags ?? []).join(", ") })}
@@ -793,13 +832,20 @@ export default function AdminPage() {
               </div>
             </div>
           </>
-        ) : (
+        ) : tab === "upload" ? (
           <div className="adm-card">
             <div className="adm-card-head">
               <div>
-                <h2>上传新资源（bundle.zip）</h2>
-                <p className="adm-card-sub">本地用 pnpm preprocess 打包后上传；Worker 9 步校验通过后进入待审核，发布需人工确认。</p>
+                <h2>{reuploadTarget ? `重传 bundle 到现有资源 #${reuploadTarget.asset_id}` : "上传新资源（bundle.zip）"}</h2>
+                <p className="adm-card-sub">
+                  {reuploadTarget
+                    ? `目标资源：${reuploadTarget.slug}（直接覆盖 bundle 并重新走 Worker 校验，不新建草稿）`
+                    : "本地用 pnpm preprocess 打包后上传；Worker 9 步校验通过后进入待审核，发布需人工确认。"}
+                </p>
               </div>
+              {reuploadTarget && (
+                <button type="button" className="adm-btn adm-btn-sm" onClick={() => { setReuploadTarget(null); setStepIndex(-1); }}>取消重传，改为新建</button>
+              )}
             </div>
 
             <div className="adm-steps">
@@ -830,6 +876,7 @@ export default function AdminPage() {
                 <input ref={inputRef} type="file" accept=".zip,application/zip" hidden onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
               </div>
 
+              {!reuploadTarget && (
               <div className="adm-grid2">
                 <div className="adm-field">
                   <label>标题（2–160 字）</label>
@@ -863,9 +910,16 @@ export default function AdminPage() {
                   <input value={licenseStmt} onChange={(e) => setLicenseStmt(e.target.value)} required />
                 </div>
               </div>
+              )}
+              {!reuploadTarget && (
+                <p className="adm-muted" style={{ marginTop: 8, marginBottom: 4 }}>
+                  说明：上方草稿字段仅用于预建记录，Worker 校验通过后标题/摘要/标签/声明与分类统一以 meta.json 为准；分类留空也会按 meta.json 自动挂载。
+                </p>
+              )}
 
+              {!reuploadTarget && (
               <div className="adm-field" style={{ marginTop: 16, marginBottom: 20 }}>
-                <label>分类（须选 1–3 个）<span className="adm-hint">已选 {catSlugs.length}/3</span></label>
+                <label>分类（选填 0–3 个）<span className="adm-hint">已选 {catSlugs.length}/3 · 最终由 meta.json classification.categories 决定</span></label>
                 {categories.length === 0 ? (
                   <p className="adm-muted">数据库中暂无分类，请先插入 categories 数据。</p>
                 ) : (
@@ -891,17 +945,84 @@ export default function AdminPage() {
                   </div>
                 )}
               </div>
+              )}
 
-              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                <button className="adm-btn adm-btn-primary" type="submit" disabled={busy || catSlugs.length === 0}>
-                  {busy ? "处理中…" : "上传 bundle 并执行校验"}
+              <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: reuploadTarget ? 16 : 0 }}>
+                <button className="adm-btn adm-btn-primary" type="submit" disabled={busy}>
+                  {busy ? "处理中…" : reuploadTarget ? "重传 bundle 并重新校验" : "上传 bundle 并执行校验"}
                 </button>
-                {catSlugs.length === 0 && <span className="adm-muted">请先选择至少 1 个分类</span>}
                 {busy && (
                   <button type="button" className="adm-btn" onClick={() => setTab("assets")}>后台继续，返回列表查看</button>
                 )}
               </div>
             </form>
+          </div>
+        ) : (
+          <div className="adm-card">
+            <div className="adm-card-head">
+              <div>
+                <h2>301 页面迁移映射（url_redirects）</h2>
+                <p className="adm-card-sub">用于 slug 变更或验证期子域迁出时的旧 URL 301 跳转；未命中现有路由的旧路径由服务端兜底路由查询本表返回 301（区别于联盟跳转 /go/:id/ 走 Redis KV 302）。</p>
+              </div>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                try {
+                  const res = await fetch(`${API}/redirects/`, {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ from_path: rdFrom, to_path: rdTo, note: rdNote || undefined }),
+                  });
+                  const data = await readJson(res);
+                  if (!res.ok) throw new Error(errorMessage(res, data));
+                  setMsg({ type: "ok", text: `已登记 301：${String(data.from_path)} → ${String(data.to_path)}` });
+                  setRdFrom(""); setRdTo(""); setRdNote("");
+                  const list = await fetch(`${API}/redirects/`, { credentials: "same-origin" }).then((r) => r.json());
+                  setRedirects(list.items ?? []);
+                } catch (err) {
+                  setMsg({ type: "err", text: err instanceof Error ? err.message : String(err) });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <div className="adm-grid3">
+                <div className="adm-field">
+                  <label>旧路径 from_path<span className="adm-hint">如 /old-slug</span></label>
+                  <input value={rdFrom} onChange={(e) => setRdFrom(e.target.value)} placeholder="/old-asset-slug" required />
+                </div>
+                <div className="adm-field">
+                  <label>目标路径 to_path<span className="adm-hint">站内路径或 https://</span></label>
+                  <input value={rdTo} onChange={(e) => setRdTo(e.target.value)} placeholder="/assets/dn65-pn10-flange/" required />
+                </div>
+                <div className="adm-field">
+                  <label>备注 note（可选）</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input value={rdNote} onChange={(e) => setRdNote(e.target.value)} placeholder="slug 调整" />
+                    <button type="submit" className="adm-btn adm-btn-primary" disabled={busy}>登记</button>
+                  </div>
+                </div>
+              </div>
+            </form>
+
+            <table className="adm-table" style={{ marginTop: 18 }}>
+              <thead><tr><th>源路径</th><th>目标路径</th><th>状态码</th><th>备注</th><th>测试跳转</th></tr></thead>
+              <tbody>
+                {redirects.map((r) => (
+                  <tr key={r.id}>
+                    <td className="adm-mono">{r.from_path}</td>
+                    <td className="adm-mono">{r.to_path}</td>
+                    <td>{r.http_status}</td>
+                    <td className="adm-muted">{r.note ?? "-"}</td>
+                    <td><a href={r.from_path} target="_blank" rel="noreferrer" style={{ color: "#2563eb", fontSize: 12 }}>访问旧路径 ↗</a></td>
+                  </tr>
+                ))}
+                {redirects.length === 0 && <tr><td colSpan={5} className="adm-muted" style={{ padding: 20, textAlign: "center" }}>暂无 301 映射记录</td></tr>}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

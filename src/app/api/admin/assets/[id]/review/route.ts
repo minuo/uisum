@@ -45,8 +45,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const republish = asset.status === "published";
-  if (!["reviewed", "published"].includes(asset.status) || !["ready", "degraded"].includes(asset.previewStatus)) {
-    return apiError(request, 409, "INVALID_STATE", "仅校验通过且预览就绪的资源可发布");
+  if (!["reviewed", "published", "unpublished"].includes(asset.status) || !["ready", "degraded"].includes(asset.previewStatus)) {
+    return apiError(request, 409, "INVALID_STATE", "仅校验通过且预览就绪的资源可发布（退回资源需先重传 bundle 校验）");
   }
 
   const event = await commitAssetEvent(

@@ -49,6 +49,24 @@ export async function handleValidateBundle(data: ValidateBundleJobData): Promise
   }
 
   const meta = result.meta;
+  const wantedSlugs = [...new Set(meta.classification.categories)];
+  const matchedCategories = await prisma.category.findMany({ where: { slug: { in: wantedSlugs } } });
+  if (matchedCategories.length !== wantedSlugs.length) {
+    const found = new Set(matchedCategories.map((c) => c.slug));
+    const missing = wantedSlugs.filter((s) => !found.has(s)).join(",");
+    await prisma.$transaction([
+      prisma.asset.update({
+        where: { id: assetId },
+        data: { status: "rejected", previewStatus: "failed", previewFailReason: `CATEGORY_NOT_FOUND:${missing}` },
+      }),
+      prisma.assetReview.create({
+        data: { assetId, decision: "reject", reason: `CATEGORY_NOT_FOUND:${missing}`, reviewer: "worker" },
+      }),
+    ]);
+    console.warn(`[validate] asset ${toJsonId(assetId)} rejected: missing categories ${missing}`);
+    return;
+  }
+
   const keyBySourcePath = new Map<string, string>();
   // 对象写入在 DB 事务之外；内容哈希寻址保证幂等。
   for (const entry of result.entries) {
@@ -114,6 +132,12 @@ export async function handleValidateBundle(data: ValidateBundleJobData): Promise
         failReason: null,
       },
     });
+
+    // 分类挂载以 meta.json classification.categories 为唯一事实源，避免后台勾选与元数据分叉。
+    await tx.assetCategory.deleteMany({ where: { assetId } });
+    for (const cat of matchedCategories) {
+      await tx.assetCategory.create({ data: { assetId, categoryId: cat.id } });
+    }
 
     await tx.assetFile.deleteMany({ where: { assetId } });
     const sources = result.entries.filter((e) => e.role === "source");

@@ -20,7 +20,8 @@ export async function GET(request: Request) {
 
   try {
     const data = await readLocalObject(key, "private");
-    const filename = key.split("/").pop() ?? "download";
+    const rawName = url.searchParams.get("filename") ?? "";
+    const filename = /^[A-Za-z0-9._-]{1,120}$/.test(rawName) ? rawName : (key.split("/").pop() ?? "download");
     return new NextResponse(new Uint8Array(data), {
       status: 200,
       headers: {

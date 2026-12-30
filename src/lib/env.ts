@@ -35,6 +35,7 @@ const schema = z.object({
   ADMIN_CSRF_TOKEN: z.string().min(8).default("local-dev-csrf-token"),
   ADMIN_IP_ALLOWLIST: z.string().default("127.0.0.1,::1"),
   MAX_BUNDLE_BYTES: z.coerce.number().int().default(52428800),
+  AFFILIATE_CHANNELS: z.string().default(""),
 });
 
 // 环境变量在模块加载时解析一次；缺失必填项立即失败，不静默降级。
