@@ -134,8 +134,20 @@ async function main() {
     };
 
     // ---------- 准备：通过真实 Admin API 上传、Worker 校验、发布 ----------
-    console.log("\n[准备] Admin 上传真实法兰 bundle → Worker 9 步校验（含 meta 分类自动挂载）→ 发布");
-    const zipBuf = await readFile(BUNDLE_PATH);
+    console.log("\n[准备] Admin 上传真实法兰 bundle（注入 specs 并去掉 meta 中的 DN65 标签以验证派生标签合并）→ Worker 9 步校验 → 发布");
+    const zipBuf = makeVariantZip((dir) => {
+      const metaPath = path.join(dir, "meta.json");
+      const m = JSON.parse(readFileSync(metaPath, "utf8")) as { classification: { tags: string[] }; specs?: unknown };
+      m.classification.tags = m.classification.tags.filter((t) => t !== "DN65");
+      m.specs = {
+        standard_code: "HG/T 20592-2009",
+        part_type: "板式平焊 PL-RF",
+        nominal_size: "DN65",
+        pressure_rating: "PN10",
+        dimensions: [{ symbol: "D", label: "法兰外径", value: 185, unit: "mm" }],
+      };
+      writeFileSync(metaPath, JSON.stringify(m, null, 2));
+    }, "specs-seed");
     const createJson = await adminPost("/api/admin/assets/", {
       slug,
       title: `验证用 DN65 PN10 法兰 ${runToken}`,
@@ -163,6 +175,10 @@ async function main() {
       return a?.status === "reviewed" && a.previewStatus === "ready";
     }, "Worker 完成 bundle 校验且状态为 reviewed");
     ok("在线 Worker 完成 9 步校验，状态变为 reviewed");
+    const reviewedAssetRow = await prisma.asset.findUnique({ where: { id: assetId } });
+    const reviewedSpecs = (reviewedAssetRow?.meta as { specs?: { standard_code?: string } } | null)?.specs;
+    assertEqual(reviewedSpecs?.standard_code, "HG/T 20592-2009", "Worker 将 meta.specs 完整写入 assets.meta JSONB");
+    assert(reviewedAssetRow?.tags.includes("DN65") && reviewedAssetRow.tags.includes("法兰"), "Worker 自动合并 specs 派生标签（nominal_size=DN65）且不丢失原标签");
     const mountedCats = await prisma.assetCategory.findMany({ where: { assetId }, include: { category: true } });
     assertEqual(mountedCats.map((c) => c.category.slug).join(","), "mechanical/flanges", "Worker 按 meta.json classification.categories 自动纠正并挂载分类");
 
@@ -186,6 +202,7 @@ async function main() {
     assert(html.includes(`<link rel="canonical" href="${PUBLIC_BASE}/assets/${slug}/"` + `/>`), "详情页 self canonical 带尾斜杠");
     assert(html.includes('content="index, follow"'), "详情页 robots 为 index, follow");
     assert(html.includes('"BreadcrumbList"') && !html.includes('"3DModel"'), "详情页含 BreadcrumbList 且不含 3DModel");
+    assert(html.includes('data-testid="engineering-specs"') && html.includes('data-testid="dimension-table"'), "含 specs 的详情页优先展示工程规格卡与尺寸表");
     const dlBefore = await fetchRaw(`/api/assets/${assetId}/download/`, { headers: { Cookie: SUBJECT_COOKIE } });
     assertEqual(dlBefore.status, 200, "上架期间下载闸门放行并可签发 URL");
     const dlBody = (await dlBefore.json()) as { download_url: string; sha256: string; byte_size: number };
@@ -997,6 +1014,11 @@ async function main() {
     assert(fmtSearchHtml.includes('content="noindex, follow"') && fmtSearchHtml.includes("/assets/dn65-pn10-flange/"), "/formats/stl/?q=DN65 走相关性检索命中法兰且保持 noindex");
 
     const detailRelatedHtml = await (await fetchRaw("/assets/dn65-pn10-flange/")).text();
+    assert(detailRelatedHtml.includes('data-testid="engineering-specs"') && detailRelatedHtml.includes("145 mm") && detailRelatedHtml.includes("HG/T 20592-2009"), "存量回填资源（DN65 PN10 法兰）详情页展示工程规格与尺寸数值");
+    const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
+    assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
+    const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();
+    assert(valveDetailHtml.includes('data-testid="engineering-specs"') && valveDetailHtml.includes("PN16"), "多部件球阀详情页展示工程规格块");
     const relatedIdx = detailRelatedHtml.indexOf('aria-label="相关资源"');
     assert(relatedIdx > 0, "详情页展示「相关资源」区块");
     const relatedSection = detailRelatedHtml.slice(relatedIdx, detailRelatedHtml.length);

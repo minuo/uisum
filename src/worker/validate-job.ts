@@ -2,6 +2,7 @@ import { prisma, toJsonId } from "../lib/prisma";
 import { toAssetKind } from "../lib/kinds";
 import { readLocalObject, putObject } from "../lib/storage";
 import { validateBundle, type ValidatedEntry, type SheetInfo } from "../lib/validate";
+import { buildSpecTags } from "../lib/specs";
 import type { ValidateBundleJobData } from "./queues";
 
 // 内容哈希寻址：sha256 全局唯一，storage_key 不含域名且跨资源可复用（B4-01 / B4-06）。
@@ -110,7 +111,7 @@ export async function handleValidateBundle(data: ValidateBundleJobData): Promise
         sourceStatement: meta.source.statement,
         licenseStatement: meta.license.statement,
         sourceUrl: meta.source.url ?? null,
-        tags: meta.classification.tags,
+        tags: buildSpecTags(meta.specs, meta.classification.tags),
         previewStatus: "ready",
         previewFailReason: null,
         status: "reviewed",

@@ -7,6 +7,7 @@ import { DownloadButton } from "@/components/download-button";
 import { AdSlot } from "@/components/ad-slot";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { PreviewGallery } from "@/components/preview-gallery";
+import { buildSpecSummaryCards, formatDimensionValue, getAssetSpecs } from "@/lib/specs";
 import { IconChevronRight, IconDownload, IconShield } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
@@ -106,7 +107,9 @@ export default async function AssetDetailPage({ params }: PageProps) {
   };
 
   const firstFile = asset.files[0];
-  const specs: Array<{ label: string; value: string }> = [
+  const assetSpecs = getAssetSpecs(meta);
+  const specSummaryCards = assetSpecs ? buildSpecSummaryCards(assetSpecs) : [];
+  const geometrySpecs: Array<{ label: string; value: string }> = [
     { label: "模型单位", value: String(firstFile?.unit ?? meta?.units ?? "—") },
     { label: "网格面数", value: firstFile?.polyCount ? firstFile.polyCount.toLocaleString() : (meta?.geometry?.poly_count ? Number(meta.geometry.poly_count).toLocaleString() : "—") },
     { label: "包围盒尺寸", value: Array.isArray(meta?.geometry?.bbox) ? meta.geometry.bbox.join(" × ") : "—" },
@@ -133,7 +136,7 @@ export default async function AssetDetailPage({ params }: PageProps) {
 
       <div className="grid gap-8 lg:grid-cols-12 lg:gap-9">
         {/* 左栏：大图画廊 + 描述 + 技术规格 */}
-        <div className="space-y-8 lg:col-span-7 xl:col-span-8">
+        <div className="min-w-0 space-y-8 lg:col-span-7 xl:col-span-8">
           <PreviewGallery images={sheets} pdfUrl={pdfUrl} />
 
           <section className="space-y-4 rounded-2xl border border-[#f0f1f3] bg-[#fafbfc] p-5 sm:p-6">
@@ -154,16 +157,61 @@ export default async function AssetDetailPage({ params }: PageProps) {
             )}
           </section>
 
-          <section className="space-y-4">
-            <h2 className="text-base font-semibold text-ink">技术参数</h2>
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {specs.map((s) => (
-                <div key={s.label} className="rounded-xl bg-[#f7f8f9] p-3.5">
-                  <dt className="text-xs text-[#8a9099]">{s.label}</dt>
-                  <dd className="mt-1 text-sm font-medium text-ink break-all">{s.value}</dd>
-                </div>
-              ))}
-            </dl>
+          <section className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-ink">技术参数</h2>
+              {assetSpecs && <span className="rounded-md bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand">{assetSpecs.standard_code}</span>}
+            </div>
+
+            {assetSpecs && (
+              <div className="space-y-4" data-testid="engineering-specs">
+                {specSummaryCards.length > 0 && (
+                  <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="engineering-spec-cards">
+                    {specSummaryCards.map((s) => (
+                      <div key={s.label} className="rounded-xl bg-[#f2f8f4] p-3.5 ring-1 ring-[#e2efe6]">
+                        <dt className="text-xs text-[#6b7c72]">{s.label}</dt>
+                        <dd className="mt-1 text-sm font-semibold text-ink break-all">{s.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {assetSpecs.dimensions && assetSpecs.dimensions.length > 0 && (
+                  <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-[#eceef0]">
+                    <table className="w-full table-fixed text-left text-sm" data-testid="dimension-table">
+                      <thead className="bg-[#f7f8f9] text-xs text-[#6b7280]">
+                        <tr>
+                          <th scope="col" className="w-[22%] px-3 py-2.5 font-medium sm:px-4">符号</th>
+                          <th scope="col" className="w-[46%] px-3 py-2.5 font-medium sm:px-4">参数名称</th>
+                          <th scope="col" className="w-[32%] px-3 py-2.5 font-medium sm:px-4">数值</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f0f1f3] bg-white">
+                        {assetSpecs.dimensions.map((d) => (
+                          <tr key={d.symbol} className="hover:bg-[#fafcfb]">
+                            <td className="truncate px-3 py-2.5 font-mono font-semibold text-brand sm:px-4" title={d.symbol}>{d.symbol}</td>
+                            <td className="px-3 py-2.5 text-[#4b5563] sm:px-4">{d.label}</td>
+                            <td className="break-all px-3 py-2.5 font-medium tabular-nums text-ink sm:px-4">{formatDimensionValue(d)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {assetSpecs.notes && <p className="text-xs leading-relaxed text-[#8a9099]" data-testid="spec-notes">{assetSpecs.notes}</p>}
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-medium text-[#6b7280]">几何与文件参数</h3>
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="geometry-specs">
+                {geometrySpecs.map((s) => (
+                  <div key={s.label} className="rounded-xl bg-[#f7f8f9] p-3.5">
+                    <dt className="text-xs text-[#8a9099]">{s.label}</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink break-all">{s.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           </section>
         </div>
 

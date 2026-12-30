@@ -3,10 +3,29 @@ import path from "node:path";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 
+export interface DimensionSpec {
+  symbol: string;
+  label: string;
+  value: number | string;
+  unit: string;
+}
+
+export interface AssetSpecs {
+  standard_code: string;
+  part_type?: string;
+  series?: string;
+  nominal_size?: string;
+  pressure_rating?: string;
+  material?: string;
+  dimensions?: DimensionSpec[];
+  notes?: string;
+}
+
 export interface MetaJson {
   schema_version: 1;
   title: string;
   summary?: string;
+  specs?: AssetSpecs;
   kind: "3d" | "2d";
   source: { statement: string; origin: "self" | "collected"; url?: string; author?: string };
   license: { statement: string; spdx?: string; attribution_required?: boolean };
@@ -46,6 +65,15 @@ export function validateMetaJson(value: unknown): { ok: true; meta: MetaJson } |
   // B4-06：验证期彻底不接收 GLB / SVG 预览产物。
   if (meta.previews?.glb || meta.previews?.svg) {
     return { ok: false, errors: ["验证期不接收 GLB / SVG 预览产物（V1.1 启用）"] };
+  }
+  if (meta.specs?.dimensions) {
+    const seen = new Set<string>();
+    for (const dim of meta.specs.dimensions) {
+      if (seen.has(dim.symbol)) {
+        return { ok: false, errors: [`/specs/dimensions 符号重复：${dim.symbol}`] };
+      }
+      seen.add(dim.symbol);
+    }
   }
   return { ok: true, meta };
 }
