@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { escapeLikePattern, tokenizeSearchQuery } from "./search-tokens";
 
 export interface PublicSearchItem {
   id: string;
@@ -65,17 +66,18 @@ async function attachFormats(items: PublicSearchItem[]): Promise<PublicBrowseIte
  * 前台通用已上架资源检索：支持关键词相关性、格式、分类子树聚合、分页与真实 total。
  * - 仅 status='published' 可见；
  * - categorySlug 同时命中自身与其下二级分类（slug = X OR slug LIKE 'X/%'）；
- * - 中文与型号子串 ILIKE 权重最高，tags 精确命中次之，pg_trgm 与 tsvector('simple') 补充容错。
+ * - 多关键词按空格/标点切词后逐词 AND（词序无关，可在不同字段命中），标题/型号子串权重最高、tags 精确命中次之，pg_trgm 与 tsvector('simple') 补充排序。
  */
 export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<{ items: PublicBrowseItem[]; total: number }> {
   const q = (input.q ?? "").trim().slice(0, 100);
+  const tokens = tokenizeSearchQuery(q);
   const format = (input.format ?? "").trim().toLowerCase();
   const categorySlug = (input.categorySlug ?? "").trim();
-  const sort = input.sort ?? (q ? "relevance" : "newest");
+  const sort = input.sort ?? (tokens.length > 0 ? "relevance" : "newest");
   const take = Math.min(Math.max(input.take ?? 24, 1), 60);
   const skip = Math.max(input.skip ?? 0, 0);
 
-  if (!q) {
+  if (tokens.length === 0) {
     const where = {
       status: "published",
       ...(format && FORMAT_PATTERN.test(format) ? { files: { some: { format } } } : {}),
@@ -97,7 +99,7 @@ export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<
     return { items: await attachFormats(mapped), total };
   }
 
-  // 参数位置动态分配，全部绑定传值（$1 恒为 q）
+  // 参数位置动态分配，全部绑定传值（$1 恒为整串 q，供整串 trigram/tsvector 加权使用）
   const params: Array<string | number> = [q];
   const nextParam = (val: string | number) => {
     params.push(val);
@@ -113,20 +115,27 @@ export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<
     const p2 = nextParam(`${categorySlug}/%`);
     conditions.push(`EXISTS (SELECT 1 FROM asset_categories ac JOIN categories c ON c.id = ac.category_id WHERE ac.asset_id = a.id AND (c.slug = ${p1} OR c.slug LIKE ${p2}))`);
   }
-  conditions.push(`(
-    a.title ILIKE '%' || $1 || '%' OR
-    a.summary ILIKE '%' || $1 || '%' OR
-    a.slug ILIKE '%' || $1 || '%' OR
-    EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE t ILIKE '%' || $1 || '%') OR
-    similarity(a.title, $1) > 0.08 OR
-    to_tsvector('simple', coalesce(a.title, '') || ' ' || coalesce(a.summary, '')) @@ plainto_tsquery('simple', $1)
-  )`);
+  // 多关键词 AND：每个词都须在标题/摘要/slug/标签中命中子串（词序无关），不同词可分布在不同字段。
+  const scoreParts: string[] = [];
+  for (const token of tokens) {
+    const likeP = nextParam(`%${escapeLikePattern(token)}%`);
+    const rawP = nextParam(token);
+    conditions.push(`(
+      a.title ILIKE ${likeP} ESCAPE '\\' OR
+      a.summary ILIKE ${likeP} ESCAPE '\\' OR
+      a.slug ILIKE ${likeP} ESCAPE '\\' OR
+      EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE t ILIKE ${likeP} ESCAPE '\\')
+    )`);
+    scoreParts.push(`(
+      CASE WHEN a.title ILIKE ${likeP} ESCAPE '\\' THEN 100 ELSE 0 END +
+      CASE WHEN a.slug ILIKE ${likeP} ESCAPE '\\' THEN 40 ELSE 0 END +
+      CASE WHEN a.summary ILIKE ${likeP} ESCAPE '\\' THEN 20 ELSE 0 END +
+      CASE WHEN EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE lower(t) = lower(${rawP})) THEN 60 ELSE 0 END
+    )`);
+  }
 
   const scoreExpr = `(
-    CASE WHEN a.title ILIKE '%' || $1 || '%' THEN 100 ELSE 0 END +
-    CASE WHEN a.slug ILIKE '%' || $1 || '%' THEN 40 ELSE 0 END +
-    CASE WHEN a.summary ILIKE '%' || $1 || '%' THEN 20 ELSE 0 END +
-    CASE WHEN EXISTS (SELECT 1 FROM unnest(a.tags) t WHERE lower(t) = lower($1)) THEN 60 ELSE 0 END +
+    ${scoreParts.join(" + ")} +
     (similarity(a.title, $1)::float8 * 50) +
     CASE WHEN to_tsvector('simple', coalesce(a.title, '') || ' ' || coalesce(a.summary, '')) @@ plainto_tsquery('simple', $1) THEN 30 ELSE 0 END
   )`;

@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import { SiteChrome, type SidebarCategory } from "@/components/site-chrome";
 import { loadCategoryNavTree, loadPublishedFormatCounts } from "@/lib/category-browse";
+import { activeLandingFormats } from "@/lib/search-tokens";
+import whitelist from "../../config/facet-whitelist.json";
 import "./globals.css";
+
+const LANDING_FORMATS = whitelist.landing_pages.map((lp) => lp.filter.replace("formats = ", "").trim());
 
 const base = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
 
@@ -25,7 +29,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       count: r.count,
       children: r.children.map((c) => ({ slug: c.slug, name: c.name, count: c.count })),
     }));
-    formatCounts = formats;
+    const activeFormats = new Set(activeLandingFormats(formats, LANDING_FORMATS));
+    formatCounts = formats.filter((f) => activeFormats.has(f.format));
   } catch {
     // 侧边导航数据读取失败时降级为不含分类树的外壳，不阻塞页面主体渲染。
   }

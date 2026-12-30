@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { queryPublicAssets } from "@/lib/search";
 import { formatBrowseHref, parsePageParam } from "@/lib/browse-url";
+import { loadPublishedFormatCounts } from "@/lib/category-browse";
+import { activeLandingFormats } from "@/lib/search-tokens";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { Pagination } from "@/components/browse-filters";
 import { IconChevronRight, IconCube, IconSearch } from "@/components/icons";
@@ -14,6 +16,7 @@ const PAGE_SIZE = 24;
 
 const FORMAT_DESCRIPTIONS: Record<string, string> = {
   stl: "STL 三角网格模型，适合 3D 打印切片与快速几何预览。下载后请核对模型单位（如 mm）与水密性参数。",
+  obj: "OBJ 通用多边形网格模型，适合 Blender、MeshLab、FreeCAD 及三维 CAD 导入查看，常用于多部件装配与外观网格交换。",
   step: "STEP 参数化实体模型，适合 SolidWorks、Fusion 360、FreeCAD 等 CAD 软件直接编辑与装配。",
   dxf: "DXF 二维工程图纸，适合 AutoCAD、激光切割与钣金展开加工，使用前请核对标注与公差。",
 };
@@ -23,15 +26,23 @@ interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
+const WHITELIST_FORMATS = whitelist.landing_pages.map((lp) => lp.filter.replace("formats = ", "").trim());
+
 function isWhitelisted(format: string): boolean {
-  return whitelist.landing_pages.some((lp) => lp.filter === `formats = ${format}`);
+  return WHITELIST_FORMATS.includes(format.toLowerCase());
+}
+
+async function loadFormatSupplyCount(format: string): Promise<number> {
+  return prisma.asset.count({ where: { status: "published", files: { some: { format: format.toLowerCase() } } } });
 }
 
 export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
-  const { format } = await params;
+  const { format: rawFormat } = await params;
+  const format = rawFormat.toLowerCase();
   const filters = await searchParams;
   const hasFilter = Object.keys(filters).length > 0;
-  const indexable = isWhitelisted(format);
+  const supplyCount = isWhitelisted(format) ? await loadFormatSupplyCount(format) : 0;
+  const indexable = isWhitelisted(format) && supplyCount > 0;
   return {
     title: `${format.toUpperCase()} 格式图纸与模型`,
     description: FORMAT_DESCRIPTIONS[format] ?? `${format.toUpperCase()} 格式工业图纸与 3D 模型免费下载`,
@@ -41,8 +52,11 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
 }
 
 export default async function FormatLandingPage({ params, searchParams }: PageProps) {
-  const { format } = await params;
+  const { format: rawFormat } = await params;
+  const format = rawFormat.toLowerCase();
   if (!isWhitelisted(format)) notFound();
+  // 供给与落地页对齐：白名单内但当前 0 供给的格式直接 404（避免软空页与 index 空页），未来上架该格式后自动恢复 200。
+  if ((await loadFormatSupplyCount(format)) === 0) notFound();
   const filters = await searchParams;
   const q = typeof filters.q === "string" ? filters.q.trim().slice(0, 100) : "";
   const page = parsePageParam(filters.page);
@@ -62,7 +76,8 @@ export default async function FormatLandingPage({ params, searchParams }: PagePr
     : [];
   const previewById = new Map(previewRows.map((p) => [p.assetId.toString(), p]));
 
-  const formats = whitelist.landing_pages.map((lp) => lp.filter.replace("formats = ", "").trim());
+  const formatCounts = await loadPublishedFormatCounts();
+  const formats = activeLandingFormats(formatCounts, WHITELIST_FORMATS);
 
   return (
     <div className="space-y-6">

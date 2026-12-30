@@ -89,12 +89,9 @@ export function SiteChrome({ children, navTree = [], formatCounts = [] }: SiteCh
     return <>{children}</>;
   }
 
-  const fmtCountMap = new Map(formatCounts.map((f) => [f.format, f.count]));
-  const knownFormats = ["stl", "step", "dxf"];
-  const sidebarFormats = [
-    ...knownFormats,
-    ...formatCounts.map((f) => f.format).filter((f) => !knownFormats.includes(f)),
-  ];
+  // 顶栏与侧栏格式入口只展示父布局传来的「白名单内且当前有已上架供给」的格式（layout 已按供给数排序并过滤 count>0）。
+  const fmtCountMap = new Map(formatCounts.filter((f) => f.count > 0).map((f) => [f.format, f.count]));
+  const sidebarFormats = [...fmtCountMap.keys()];
 
   const isCategoryActive = (slug: string) =>
     pathname === `/categories/${slug}/` || pathname.startsWith(`/categories/${slug}/page/`);
@@ -353,10 +350,10 @@ export function SiteChrome({ children, navTree = [], formatCounts = [] }: SiteCh
               </div>
             </form>
 
-            <div className="hidden shrink-0 items-center gap-5 text-sm text-[#4b5563] xl:flex">
-              <a href="/formats/stl/" className="hover:text-brand">STL</a>
-              <a href="/formats/step/" className="hover:text-brand">STEP</a>
-              <a href="/formats/dxf/" className="hover:text-brand">DXF</a>
+            <div className="hidden shrink-0 items-center gap-5 text-sm text-[#4b5563] xl:flex" aria-label="热门格式直达">
+              {sidebarFormats.slice(0, 4).map((fmt) => (
+                <a key={fmt} href={`/formats/${fmt}/`} className="hover:text-brand">{fmt.toUpperCase()}</a>
+              ))}
             </div>
             <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-xs font-medium text-brand sm:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-brand" />

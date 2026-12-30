@@ -369,6 +369,20 @@ async function main() {
     assert(searchCn.items.some((i) => i.slug === slug), "中文关键词「法兰」能检索到测试资源");
     const searchModel = await (await fetchRaw(`/api/search/?q=dn65`)).json() as { items: Array<{ slug: string }> };
     assert(searchModel.items.some((i) => i.slug === slug), "英文/型号 token「dn65」（小写）命中大写 DN65");
+    const apiSearch = async (query: string) =>
+      (await (await fetchRaw(`/api/search/?q=${encodeURIComponent(query)}&take=60`)).json()) as { total: number; items: Array<{ slug: string }> };
+    const singleDn = await apiSearch("DN65");
+    const multiA = await apiSearch("DN65 法兰");
+    const multiB = await apiSearch("法兰 DN65");
+    assert(multiA.total > 0 && multiA.items.some((i) => i.slug === "dn65-pn10-flange"), "多词「DN65 法兰」跨字段 AND 命中 DN65 法兰（旧整串 ILIKE 为 0）");
+    assertEqual(multiB.total, multiA.total, "多词搜索与词序无关（「法兰 DN65」与「DN65 法兰」同总数）");
+    assert(multiA.total < singleDn.total, "多词 AND 比单词检索更收敛（排除不含法兰的 DN65 资源）");
+    const pn16Dn65 = await apiSearch("PN16 DN65");
+    assert(pn16Dn65.items.some((i) => i.slug === "dn65-ball-valve-pn16") && !pn16Dn65.items.some((i) => i.slug === "dn65-pn10-flange"), "「PN16 DN65」命中 PN16 球阀且不混入 PN10 法兰");
+    const dn65Pn10 = await apiSearch("DN65 PN10");
+    assert(dn65Pn10.items.some((i) => i.slug === "dn65-pn10-flange") && !dn65Pn10.items.some((i) => i.slug === "dn65-ball-valve-pn16"), "「DN65 PN10」命中 PN10 法兰且不混入 PN16 球阀");
+    const stdSearch = await apiSearch("HG/T 20592");
+    assert(stdSearch.items.some((i) => i.slug === "dn65-pn10-flange"), "带斜杠标准号分词「HG/T 20592」正常命中标准法兰");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -389,8 +403,14 @@ async function main() {
     assert(catSitemap.includes(`${PUBLIC_BASE}/formats/stl/`), "sitemap-categories.xml 包含已上架命中的 /formats/stl/");
     assert(!catSitemap.includes(`${PUBLIC_BASE}/formats/dxf/`), "无已上架对应格式资源的空落地页 /formats/dxf/ 不进 sitemap");
 
-    const nonWhite = await fetchRaw("/formats/obj/");
-    assertEqual(nonWhite.status, 404, "非白名单格式落地页 /formats/obj/ 不生成（404）");
+    const objRes = await fetchRaw("/formats/obj/");
+    const objHtml = await objRes.text();
+    assertEqual(objRes.status, 200, "白名单内且有供给的 /formats/obj/ 落地页返回 200");
+    assert(objHtml.includes("/assets/dn65-ball-valve-pn16/") && objHtml.includes('content="index, follow"') && objHtml.includes(`href="${PUBLIC_BASE}/formats/obj/"`), "/formats/obj/ 收录 OBJ 资源且为 index, follow + self canonical");
+    assert(catSitemap.includes(`${PUBLIC_BASE}/formats/obj/`), "sitemap-categories.xml 收录有供给的 /formats/obj/");
+    assertEqual((await fetchRaw("/formats/dxf/")).status, 404, "白名单内但 0 供给的 /formats/dxf/ 返回 404（防软空页）");
+    assertEqual((await fetchRaw("/formats/step/")).status, 404, "白名单内但 0 供给的 /formats/step/ 返回 404（未来有供给自动恢复 200）");
+    assertEqual((await fetchRaw("/formats/fbx/")).status, 404, "非白名单格式落地页 /formats/fbx/ 不生成（404）");
     const facetCombo = await fetchRaw("/formats/stl/?material=304");
     const comboHtml = await facetCombo.text();
     assert(facetCombo.status === 200 && comboHtml.includes('content="noindex, follow"') && comboHtml.includes(`href="${PUBLIC_BASE}/formats/stl/"`), "facet 筛选参数组合不生成可索引落地页（noindex + canonical 回基础页）");
@@ -971,6 +991,8 @@ async function main() {
       fmtPageHtml.includes('aria-label="格式落地页切换"') && fmtPageHtml.includes("<img") && fmtPageHtml.includes('aria-label="按分类浏览"') === false,
       "/formats/stl/ 展示格式切换、缩略图卡片与介绍文案结构",
     );
+    const fmtSwitchSection = (fmtPageHtml.split('aria-label="格式落地页切换"')[1] ?? "").split("</div>")[0] ?? "";
+    assert(fmtSwitchSection.includes('href="/formats/obj/"') && !fmtSwitchSection.includes('href="/formats/step/"') && !fmtSwitchSection.includes('href="/formats/dxf/"'), "格式切换胶囊只含真实有货的 STL / OBJ，不展示 0 供给 STEP / DXF");
     const fmtSearchHtml = await (await fetchRaw("/formats/stl/?q=DN65")).text();
     assert(fmtSearchHtml.includes('content="noindex, follow"') && fmtSearchHtml.includes("/assets/dn65-pn10-flange/"), "/formats/stl/?q=DN65 走相关性检索命中法兰且保持 noindex");
 
@@ -1002,6 +1024,9 @@ async function main() {
       shellHomeHtml.includes("免费下载") && shellHomeHtml.includes("热门搜索"),
       "首页含紧凑 Banner 热门关键词与卡片悬浮免费下载标识",
     );
+    const topFormatNav = (shellHomeHtml.split('aria-label="热门格式直达"')[1] ?? "").split("</div>")[0] ?? "";
+    assert(topFormatNav.includes('href="/formats/stl/"') && topFormatNav.includes('href="/formats/obj/"') && !topFormatNav.includes("/formats/step/") && !topFormatNav.includes("/formats/dxf/"), "顶栏热门格式直达链接按真实供给动态生成（STL/OBJ，无空 STEP/DXF）");
+    assert(!shellHomeHtml.includes('href="/formats/step/"') && !shellHomeHtml.includes('href="/formats/dxf/"'), "前台外壳（含左侧栏）不再出现 0 供给的 STEP / DXF 死链");
 
     // 联盟点击 Redis 计数（专用临时渠道 verify-stats，测试后清理计数）
     const todayUtc = new Date().toISOString().slice(0, 10);
