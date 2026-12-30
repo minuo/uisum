@@ -77,6 +77,7 @@ CREATE TABLE categories (
   name        TEXT NOT NULL,
   depth       SMALLINT NOT NULL DEFAULT 1 CHECK (depth BETWEEN 1 AND 2),
   sort_order  INTEGER NOT NULL DEFAULT 0,
+  is_visible  BOOLEAN NOT NULL DEFAULT TRUE,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ck_categories_depth CHECK (
     (parent_id IS NULL AND depth = 1) OR (parent_id IS NOT NULL AND depth = 2)

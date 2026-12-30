@@ -77,6 +77,7 @@ async function main() {
   const slug = `verify-p0-${runToken.toLowerCase()}`;
   let createdAssetId: bigint | null = null;
   const createdTicketIds: number[] = [];
+  const createdCategorySlugs: string[] = [];
   const tempDirs: string[] = [];
   const tempKeysToDelete: string[] = [];
   const goKeysToDelete: string[] = [];
@@ -525,6 +526,101 @@ async function main() {
     const rdList = await (await fetchRaw("/api/admin/redirects/", { headers: adminHeaders() })).json() as { items: Array<{ from_path: string }> };
     assert(rdList.items.some((r) => r.from_path === `${fromPath}/`), "GET /api/admin/redirects/ 列表可查到已登记映射");
 
+    // ---------- 分类管理 API：CRUD、真实计数、排序、slug 锁定、前台 is_visible 联动与删除保护 ----------
+    console.log("\n[验证④-分类管理] 分类 CRUD 与展示开关联动");
+    const catSuffix = Date.now().toString(36);
+    const slugA = `vfcat-${catSuffix}-a`;
+    const slugB = `vfcat-${catSuffix}-b`;
+    const slugA1 = `sub-${catSuffix}`;
+    const fullChildSlug = `${slugA}/${slugA1}`;
+
+    const catApi = (pathname: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) =>
+      fetchRaw(pathname, {
+        method,
+        headers: adminHeaders(method !== "GET" && method !== "DELETE"),
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    type CatRow = {
+      id: number; slug: string; name: string; depth: number; parent_id: number | null;
+      sort_order: number; is_visible: boolean; asset_count: number; published_count: number; subtree_asset_count: number;
+    };
+    const listCats = async (): Promise<CatRow[]> =>
+      ((await (await catApi("/api/admin/categories/", "GET")).json()) as { items: CatRow[] }).items;
+
+    assertEqual((await fetchRaw("/api/admin/categories/")).status, 401, "未鉴权访问分类管理接口返回 401");
+
+    const createA = await catApi("/api/admin/categories/", "POST", { name: "验证分类A", slug: slugA, is_visible: false });
+    const createAJson = (await createA.json()) as { created_id?: number; items?: CatRow[] };
+    assertEqual(createA.status, 201, "后台新建隐藏一级分类成功 (201)");
+    if (createAJson.created_id) createdCategorySlugs.push(slugA);
+    const rowA0 = createAJson.items?.find((r) => r.slug === slugA);
+    assert(rowA0?.is_visible === false && rowA0.depth === 1 && rowA0.parent_id === null && rowA0.asset_count === 0, "新建一级分类字段与初始 0 计数正确（is_visible=false）");
+
+    const homeWithHiddenA = (await (await fetchRaw("/")).text()).replace(/<!-- -->/g, "");
+    assert(!homeWithHiddenA.includes(`href="/categories/${slugA}/"`), "is_visible=false 的分类不出现在前台侧栏导航");
+
+    const createB = await catApi("/api/admin/categories/", "POST", { name: "验证分类B", slug: slugB, is_visible: true });
+    const createBJson = (await createB.json()) as { created_id?: number; items?: CatRow[] };
+    assertEqual(createB.status, 201, "后台新建可见一级分类成功 (201)");
+    const catBId = createBJson.created_id ?? 0;
+    if (catBId) createdCategorySlugs.push(slugB);
+    const aBefore = createBJson.items?.find((r) => r.slug === slugA);
+    const bBefore = createBJson.items?.find((r) => r.slug === slugB);
+    assert(Boolean(aBefore && bBefore && aBefore.sort_order < bBefore.sort_order), "新分类按 sort_order 排在同级末尾");
+
+    const moveBUp = await catApi(`/api/admin/categories/${catBId}/`, "PATCH", { move: "up" });
+    const moveBUpJson = (await moveBUp.json()) as { moved?: boolean; items?: CatRow[] };
+    const aAfterMove = moveBUpJson.items?.find((r) => r.slug === slugA);
+    const bAfterMove = moveBUpJson.items?.find((r) => r.slug === slugB);
+    assert(moveBUpJson.moved === true && Boolean(aAfterMove && bAfterMove && bAfterMove.sort_order < aAfterMove.sort_order), "同级「上移」事务内交换 sort_order 生效");
+
+    assertEqual((await catApi(`/api/admin/categories/${catBId}/`, "PATCH", { slug: "new-slug-try" })).status, 400, "修改分类 slug 被拒绝（400，slug 锁定）");
+    assertEqual((await catApi(`/api/admin/categories/${catBId}/`, "PATCH", { parent_id: 1 })).status, 400, "修改分类父级归属被拒绝（400，父级锁定）");
+
+    assertEqual((await catApi(`/api/admin/categories/${createAJson.created_id}/`, "PATCH", { is_visible: true })).status, 200, "开启隐藏分类的前台展示成功");
+    const homeWithVisibleA = (await (await fetchRaw("/")).text()).replace(/<!-- -->/g, "");
+    assert(homeWithVisibleA.includes(`href="/categories/${slugA}/"`), "开启 is_visible=true 后分类即时出现在前台侧栏（force-dynamic）");
+
+    const createChild = await catApi("/api/admin/categories/", "POST", { name: "验证子分类A1", slug: slugA1, parent_id: createAJson.created_id, is_visible: true });
+    const createChildJson = (await createChild.json()) as { created_id?: number; created_slug?: string; items?: CatRow[] };
+    assertEqual(createChild.status, 201, "新建二级分类成功 (201)");
+    const childId = createChildJson.created_id ?? 0;
+    createdCategorySlugs.push(fullChildSlug);
+    const childRow = createChildJson.items?.find((r) => r.id === childId);
+    assert(createChildJson.created_slug === fullChildSlug && childRow?.depth === 2 && childRow.parent_id === createAJson.created_id, "二级分类自动拼接完整路径 slug 且 depth=2、parent_id 正确");
+
+    assertEqual(
+      (await catApi("/api/admin/categories/", "POST", { name: "三级分类", slug: "lvl3", parent_id: childId })).status,
+      400,
+      "拒绝在二级分类下再建三级分类（最多两层，400）",
+    );
+    assertEqual((await catApi("/api/admin/categories/", "POST", { name: "保留字", slug: "page" })).status, 400, "保留字 page 不能作为分类 slug（400）");
+    assertEqual((await catApi("/api/admin/categories/", "POST", { name: "重复slug", slug: slugB })).status, 409, "重复分类 slug 返回 409 冲突");
+
+    assertEqual((await catApi(`/api/admin/categories/${createAJson.created_id}/`, "DELETE")).status, 409, "含子分类的父分类禁止删除（409）");
+
+    await prisma.assetCategory.create({ data: { assetId, categoryId: BigInt(childId) } });
+    const catRowsAfterMount = await listCats();
+    const childMountedRow = catRowsAfterMount.find((r) => r.id === childId);
+    assert(childMountedRow?.asset_count === 1 && childMountedRow.published_count === 1, "分类真实计数随资源挂载实时变为 1（后端 SQL 统计）");
+    assertEqual((await catApi(`/api/admin/categories/${childId}/`, "DELETE")).status, 409, "已挂载资源的分类禁止删除（409 外键保护提示）");
+    await prisma.assetCategory.deleteMany({ where: { categoryId: BigInt(childId) } });
+
+    const renameChild = await catApi(`/api/admin/categories/${childId}/`, "PATCH", { name: "验证子分类A1-已改名" });
+    const renameJson = (await renameChild.json()) as { items?: CatRow[] };
+    const renamedRow = renameJson.items?.find((r) => r.id === childId);
+    assert(renamedRow?.name === "验证子分类A1-已改名" && renamedRow.slug === fullChildSlug, "修改中文名称保存成功且 slug 不变");
+
+    const delChild = await catApi(`/api/admin/categories/${childId}/`, "DELETE");
+    const delChildJson = (await delChild.json()) as { items?: CatRow[] };
+    assertEqual(delChild.status, 200, "清空挂载后删除子分类成功 (200)");
+    assert(!delChildJson.items?.some((r) => r.id === childId), "删除后分类列表不再包含已删子分类");
+
+    assertEqual((await catApi(`/api/admin/categories/${createAJson.created_id}/`, "DELETE")).status, 200, "子分类删除后父分类变为空分类可正常删除 (200)");
+    assertEqual((await catApi(`/api/admin/categories/${catBId}/`, "DELETE")).status, 200, "验证分类B 测试结束后正常删除 (200)");
+    // createdCategorySlugs 保持不清空，finally 中再幂等 deleteMany 一次兜底防中途异常残留
+
     await redis.set("go:channel:verify-ok", JSON.stringify({ target_url_template: "https://example.com/product?aff={tag}", partner_tag: "uisum-ref" }));
     goKeysToDelete.push("go:channel:verify-ok");
     const goOk = await fetchRaw("/go/verify-ok/");
@@ -811,6 +907,13 @@ async function main() {
       }
     }
     await prisma.urlRedirect.deleteMany({ where: { note: "verify:p0" } }).catch(() => undefined);
+    if (createdCategorySlugs.length > 0) {
+      await prisma.assetCategory.deleteMany({ where: { category: { slug: { in: createdCategorySlugs } } } }).catch(() => undefined);
+      for (const s of [...createdCategorySlugs].sort((a, b) => b.length - a.length)) {
+        await prisma.category.deleteMany({ where: { slug: s } }).catch(() => undefined);
+      }
+      console.log(`[清理] 已清理 ${createdCategorySlugs.length} 个验证用临时分类`);
+    }
     if (createdAssetId !== null) {
       try {
         await prisma.asset.delete({ where: { id: createdAssetId } });

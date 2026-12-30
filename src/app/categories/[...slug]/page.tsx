@@ -63,7 +63,7 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
     title: parsed.page > 1 ? `${category.name}（第 ${parsed.page} 页）` : category.name,
     description: `${category.name} 分类下的工业图纸与 3D 模型免费下载`,
     alternates: { canonical },
-    robots: hasFilter ? { index: false, follow: true } : { index: true, follow: true },
+    robots: hasFilter || !category.isVisible ? { index: false, follow: true } : { index: true, follow: true },
   };
 }
 

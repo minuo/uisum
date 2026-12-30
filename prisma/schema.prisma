@@ -69,6 +69,7 @@ model Category {
   name       String
   depth      Int             @db.SmallInt
   sortOrder  Int             @default(0) @map("sort_order")
+  isVisible  Boolean         @default(true) @map("is_visible")
   createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz
   assets     AssetCategory[]
 

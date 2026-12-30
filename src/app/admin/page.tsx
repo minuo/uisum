@@ -3,8 +3,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { TakedownsPanel } from "./takedowns-panel";
 import { StatsPanel } from "./stats-panel";
+import { CategoriesPanel, type AdminCategory } from "./categories-panel";
 
-type Category = { id: number; slug: string; name: string; depth: number };
+type Category = AdminCategory;
 type OutboxBrief = {
   version: number;
   event_type: string;
@@ -75,7 +76,7 @@ const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: "chart" | "lis
   { id: "upload", label: "上传换包", icon: "upload" },
   { id: "takedowns", label: "侵权投诉", icon: "shield" },
   { id: "redirects", label: "301 映射", icon: "link" },
-  { id: "categories", label: "分类树", icon: "tree" },
+  { id: "categories", label: "分类管理", icon: "tree" },
 ];
 
 function AdminNavIcon({ name }: { name: string }) {
@@ -93,6 +94,12 @@ function AdminNavIcon({ name }: { name: string }) {
       return <svg {...common}><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>;
     case "tree":
       return <svg {...common}><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" /><path d="M12 8v4m-6 4v-4h12v4" /></svg>;
+    case "collapse":
+      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M17 9l-3 3 3 3" /></svg>;
+    case "expand":
+      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M13 9l3 3-3 3" /></svg>;
+    case "close":
+      return <svg {...common}><path d="m6 6 12 12M18 6 6 18" /></svg>;
     default:
       return null;
   }
@@ -166,6 +173,8 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<AdminTab>("stats");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [railHover, setRailHover] = useState(false);
+  const [railFocus, setRailFocus] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingTakedowns, setPendingTakedowns] = useState(0);
   const [filterCategory, setFilterCategory] = useState("");
@@ -262,16 +271,19 @@ export default function AdminPage() {
     }
   }, []);
 
+  function setSidebarCollapsedPersist(next: boolean) {
+    setSidebarCollapsed(next);
+    setRailHover(false);
+    setRailFocus(false);
+    try {
+      window.localStorage.setItem("uisum_admin_nav_collapsed", next ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   function toggleSidebarCollapsed() {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("uisum_admin_nav_collapsed", next ? "1" : "0");
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    setSidebarCollapsedPersist(!sidebarCollapsed);
   }
 
   function switchTab(next: AdminTab) {
@@ -755,22 +767,9 @@ export default function AdminPage() {
         : { ok: true as const, text: `本地预检通过：${file.name}（${formatBytes(file.size)}）· 单文件 ≤ 50 MB` }
     : null;
 
-  // 分类树（最多 2 层）统计：按当前已加载资源去重计数
-  const categoryTree = categories
-    .filter((c) => !c.slug.includes("/"))
-    .map((parent) => {
-      const children = categories.filter((c) => c.slug.startsWith(`${parent.slug}/`));
-      const pubOf = (matchSlug: string) =>
-        new Set(allAssets.filter((a) => a.status === "published" && matchesCategory(a.categories, matchSlug)).map((a) => a.asset_id)).size;
-      const allOf = (matchSlug: string) =>
-        new Set(allAssets.filter((a) => matchesCategory(a.categories, matchSlug)).map((a) => a.asset_id)).size;
-      return {
-        parent,
-        pubCount: pubOf(parent.slug),
-        allCount: allOf(parent.slug),
-        children: children.map((ch) => ({ cat: ch, pubCount: pubOf(ch.slug), allCount: allOf(ch.slug) })),
-      };
-    });
+  // 移动端抽屉打开时始终按展开态渲染（避免桌面折叠记忆导致移动抽屉只剩图标）
+  const compactNav = sidebarCollapsed && !mobileNavOpen;
+  const showRailExpand = railHover || railFocus;
 
   return (
     <div className="adm-page">
@@ -779,18 +778,64 @@ export default function AdminPage() {
         onClick={() => setMobileNavOpen(false)}
         aria-hidden="true"
       />
-      <aside className={`adm-sidebar${sidebarCollapsed ? " collapsed" : ""}${mobileNavOpen ? " mobile-open" : ""}`} aria-label="后台主导航">
+      <aside
+        className={`adm-sidebar${sidebarCollapsed ? " collapsed" : ""}${mobileNavOpen ? " mobile-open" : ""}`}
+        data-collapsed={sidebarCollapsed ? "true" : "false"}
+        aria-label="后台主导航"
+        onMouseEnter={() => { if (compactNav) setRailHover(true); }}
+        onMouseLeave={() => setRailHover(false)}
+      >
         <div className="adm-sidebar-top">
-          <div className={`adm-sidebar-brand${sidebarCollapsed ? " justify-center" : ""}`}>
-            <span className="adm-sidebar-logo">U</span>
-            {!sidebarCollapsed && (
-              <div>
-                <div className="adm-sidebar-title">UISUM 控制台</div>
-                <div className="adm-sidebar-sub">Admin Console</div>
-              </div>
+          <div
+            className={`adm-sidebar-brand${compactNav ? " compact" : ""}`}
+            onFocus={() => { if (compactNav) setRailFocus(true); }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRailFocus(false);
+            }}
+          >
+            {!compactNav ? (
+              <>
+                <span className="adm-sidebar-logo">U</span>
+                <div>
+                  <div className="adm-sidebar-title">UISUM 控制台</div>
+                  <div className="adm-sidebar-sub">Admin Console</div>
+                </div>
+                <div className="adm-brand-actions">
+                  <button
+                    type="button"
+                    className="adm-side-collapse-top"
+                    aria-label="收起侧栏"
+                    title="收起侧栏"
+                    onClick={() => setSidebarCollapsedPersist(true)}
+                  >
+                    <AdminNavIcon name="collapse" />
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-mobile-close-btn"
+                    aria-label="关闭导航菜单"
+                    title="关闭导航菜单"
+                    onClick={() => setMobileNavOpen(false)}
+                  >
+                    <AdminNavIcon name="close" />
+                  </button>
+                </div>
+              </>
+            ) : showRailExpand ? (
+              <button
+                type="button"
+                className="adm-brand-expand-btn"
+                aria-label="展开侧栏"
+                title="展开侧栏"
+                onClick={() => setSidebarCollapsedPersist(false)}
+              >
+                <AdminNavIcon name="expand" />
+              </button>
+            ) : (
+              <span className="adm-sidebar-logo">U</span>
             )}
           </div>
-          {!sidebarCollapsed && <div className="adm-nav-group-label">工作台</div>}
+          {!compactNav && <div className="adm-nav-group-label">工作台</div>}
           <nav className="adm-nav">
             {ADMIN_NAV_ITEMS.map((item) => {
               const badge =
@@ -803,9 +848,9 @@ export default function AdminPage() {
                 <button
                   key={item.id}
                   type="button"
-                  title={sidebarCollapsed ? item.label : undefined}
+                  title={compactNav ? item.label : undefined}
                   aria-current={tab === item.id ? "page" : undefined}
-                  className={`adm-nav-item${tab === item.id ? " active" : ""}${sidebarCollapsed ? " justify-center" : ""}`}
+                  className={`adm-nav-item${tab === item.id ? " active" : ""}${compactNav ? " justify-center" : ""}`}
                   onClick={() => {
                     if (item.id === "upload") {
                       setReuploadTarget(null);
@@ -818,42 +863,36 @@ export default function AdminPage() {
                   }}
                 >
                   <AdminNavIcon name={item.icon} />
-                  {!sidebarCollapsed && <span className="adm-nav-label">{item.label}</span>}
-                  {!sidebarCollapsed && badge && <span className={`adm-nav-badge${badge.warn ? " warn" : ""}`}>{badge.text}</span>}
+                  {!compactNav && <span className="adm-nav-label">{item.label}</span>}
+                  {!compactNav && badge && <span className={`adm-nav-badge${badge.warn ? " warn" : ""}`}>{badge.text}</span>}
                 </button>
               );
             })}
           </nav>
         </div>
-        <div className="adm-sidebar-bottom">
-          {!sidebarCollapsed && (
+        {!compactNav && (
+          <div className="adm-sidebar-bottom">
             <div className="adm-security-note">
               <div><span className="ok-dot" />IP 白名单校验已启用</div>
               <div style={{ paddingLeft: 12, color: "#64748b" }}>双令牌会话 · 有效期 12h</div>
             </div>
-          )}
-          <button
-            type="button"
-            className="adm-collapse-btn"
-            onClick={() => {
-              if (window.innerWidth < 1024) {
-                setMobileNavOpen(false);
-                return;
-              }
-              toggleSidebarCollapsed();
-            }}
-            aria-label={sidebarCollapsed ? "展开侧栏" : "折叠侧栏"}
-            title={sidebarCollapsed ? "展开侧栏" : "折叠侧栏"}
-          >
-            {sidebarCollapsed ? "»" : "« 收起导航"}
-          </button>
-        </div>
+          </div>
+        )}
       </aside>
 
       <div className={`adm-main${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
         <header className="adm-topbar">
           <div className="adm-topbar-left">
             <button type="button" className="adm-mobile-menu-btn" onClick={() => setMobileNavOpen(true)} aria-label="打开后台导航">☰</button>
+            <button
+              type="button"
+              className="adm-topbar-collapse-btn"
+              aria-label="切换侧栏折叠"
+              title={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+              onClick={toggleSidebarCollapsed}
+            >
+              <AdminNavIcon name={sidebarCollapsed ? "expand" : "collapse"} />
+            </button>
             <span className="adm-topbar-title">{tab === "upload" && reuploadTarget ? "上传换包（重传模式）" : activeNavItem?.label ?? "管理后台"}</span>
             <span className="adm-env">本地环境</span>
           </div>
@@ -1291,49 +1330,17 @@ export default function AdminPage() {
             }}
           />
         ) : tab === "categories" ? (
-          <div className="adm-card">
-            <div className="adm-card-head">
-              <div>
-                <h2>分类树（最多 2 层，只读）</h2>
-                <p className="adm-card-sub">
-                  meta.json 中 <code>classification.categories</code> 必须与下方数据库 slug 一致。计数按当前已加载资源（最多 200 条）去重统计，点「查看资源」可跳回列表按该分类子树筛选。
-                </p>
-              </div>
-              <button type="button" className="adm-btn adm-btn-sm" onClick={() => fetchCategories().catch(() => undefined)}>刷新分类</button>
-            </div>
-            {categoryTree.length === 0 ? (
-              <p className="adm-muted">数据库暂无分类，可执行 pnpm db:seed 初始化标准分类。</p>
-            ) : (
-              <div className="adm-tree-list">
-                {categoryTree.map(({ parent, pubCount, allCount, children }) => (
-                  <div key={parent.slug} className="adm-tree-parent">
-                    <div className="adm-tree-row parent">
-                      <span>▾ {parent.name}</span>
-                      <span className="adm-mono" style={{ color: "#64748b", fontWeight: 400 }}>{parent.slug}</span>
-                      <span className="adm-badge adm-b-draft">depth={parent.depth}</span>
-                      <span style={{ marginLeft: "auto" }} className="adm-muted">已上架 {pubCount} · 挂载合计 {allCount}</span>
-                      <button type="button" className="adm-btn adm-btn-sm" onClick={() => { setFilterCategory(parent.slug); setFilterIssue(false); setTab("assets"); }}>
-                        查看资源
-                      </button>
-                    </div>
-                    <div className="adm-tree-children">
-                      {children.map(({ cat, pubCount: cPub, allCount: cAll }) => (
-                        <div key={cat.slug} className="adm-tree-row">
-                          <span style={{ color: "#94a3b8" }}>└</span>
-                          <span style={{ color: "#1e293b" }}>{cat.name}</span>
-                          <span className="adm-mono" style={{ color: "#64748b" }}>{cat.slug}</span>
-                          <span style={{ marginLeft: "auto" }} className="adm-muted">已上架 {cPub} · 挂载 {cAll}</span>
-                          <button type="button" className="adm-btn adm-btn-sm" onClick={() => { setFilterCategory(cat.slug); setFilterIssue(false); setTab("assets"); }}>
-                            查看资源
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <CategoriesPanel
+            categories={categories}
+            onRefresh={fetchCategories}
+            onViewAssets={(slug) => {
+              setFilterCategory(slug);
+              setFilterIssue(false);
+              setFilterStatus("");
+              switchTab("assets");
+            }}
+            onNotify={(m) => setMsg(m)}
+          />
         ) : (
           <StatsPanel />
         )}

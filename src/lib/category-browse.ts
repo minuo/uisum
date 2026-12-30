@@ -16,14 +16,16 @@ export interface CategoryNavNode {
  */
 export async function loadCategoryNavTree(): Promise<CategoryNavNode[]> {
   const [categories, subtreeCounts] = await Promise.all([
-    prisma.category.findMany({ orderBy: [{ depth: "asc" }, { sortOrder: "asc" }, { id: "asc" }] }),
-    // 分类 slug 最多两段，父级计数为其子树（自身 + 直接子分类）内去重后的已上架资源数。
+    prisma.category.findMany({ where: { isVisible: true }, orderBy: [{ depth: "asc" }, { sortOrder: "asc" }, { id: "asc" }] }),
+    // 分类 slug 最多两段，父级计数为其可见子树（自身 + 可见直接子分类）内去重后的已上架资源数。
+    // 不可见分类不出现在 categories 列表中，其下级子树也不会从根节点遍历到（整棵隐藏子树一并从前台导航隐藏）。
     prisma.$queryRaw<Array<{ slug: string; cnt: bigint }>>`
       SELECT p.slug, COUNT(DISTINCT a.id)::bigint AS cnt
       FROM categories p
-      JOIN categories c ON c.id = p.id OR c.parent_id = p.id
+      JOIN categories c ON (c.id = p.id OR c.parent_id = p.id) AND c.is_visible = TRUE
       LEFT JOIN asset_categories ac ON ac.category_id = c.id
       LEFT JOIN assets a ON a.id = ac.asset_id AND a.status = 'published'
+      WHERE p.is_visible = TRUE
       GROUP BY p.slug
     `,
   ]);
