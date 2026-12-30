@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { SiteChrome } from "@/components/site-chrome";
+import { SiteChrome, type SidebarCategory } from "@/components/site-chrome";
+import { loadCategoryNavTree, loadPublishedFormatCounts } from "@/lib/category-browse";
 import "./globals.css";
 
 const base = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   metadataBase: new URL(base),
@@ -11,11 +14,26 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  let navTree: SidebarCategory[] = [];
+  let formatCounts: Array<{ format: string; count: number }> = [];
+  try {
+    const [tree, formats] = await Promise.all([loadCategoryNavTree(), loadPublishedFormatCounts()]);
+    navTree = tree.map((r) => ({
+      slug: r.slug,
+      name: r.name,
+      count: r.count,
+      children: r.children.map((c) => ({ slug: c.slug, name: c.name, count: c.count })),
+    }));
+    formatCounts = formats;
+  } catch {
+    // 侧边导航数据读取失败时降级为不含分类树的外壳，不阻塞页面主体渲染。
+  }
+
   return (
     <html lang="zh-CN">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
-        <SiteChrome>{children}</SiteChrome>
+      <body className="bg-white text-slate-900 antialiased">
+        <SiteChrome navTree={navTree} formatCounts={formatCounts}>{children}</SiteChrome>
       </body>
     </html>
   );

@@ -741,6 +741,21 @@ async function main() {
       "相关资源推荐包含同类其他资源、不含当前资源自身链接，且详情仍不含 3DModel 结构化数据",
     );
 
+    // MakerWorld 风格外壳与卡片/画廊结构断言
+    const shellHomeHtml = await (await fetchRaw("/")).text();
+    assert(
+      shellHomeHtml.includes('aria-label="侧边分类导航"') && shellHomeHtml.includes('aria-label="全站搜索关键词"'),
+      "前台采用左侧固定分类导航 + 顶栏胶囊搜索框外壳",
+    );
+    assert(
+      detailRelatedHtml.includes('aria-label="查看第 2 张预览图"') && detailRelatedHtml.includes("累计下载"),
+      "详情页渲染多视角缩略图画廊与右侧累计下载指标",
+    );
+    assert(
+      shellHomeHtml.includes("免费下载") && shellHomeHtml.includes("热门搜索"),
+      "首页含紧凑 Banner 热门关键词与卡片悬浮免费下载标识",
+    );
+
     // 联盟点击 Redis 计数（专用临时渠道 verify-stats，测试后清理计数）
     const todayUtc = new Date().toISOString().slice(0, 10);
     await redis.set("go:channel:verify-stats", JSON.stringify({ target_url_template: "https://example.com/stats-check", partner_tag: "tag" }));

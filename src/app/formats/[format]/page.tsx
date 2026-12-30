@@ -5,6 +5,7 @@ import { queryPublicAssets } from "@/lib/search";
 import { formatBrowseHref, parsePageParam } from "@/lib/browse-url";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { Pagination } from "@/components/browse-filters";
+import { IconChevronRight, IconCube, IconSearch } from "@/components/icons";
 import whitelist from "../../../../config/facet-whitelist.json";
 
 export const dynamic = "force-dynamic";
@@ -65,50 +66,73 @@ export default async function FormatLandingPage({ params, searchParams }: PagePr
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
-        <nav aria-label="面包屑" className="text-xs text-slate-500">
-          <a href="/" className="hover:text-slate-900 hover:underline">首页</a>
-          <span className="mx-1.5">/</span>
-          <span className="text-slate-700">{format.toUpperCase()} 格式</span>
+      <div className="space-y-4">
+        <nav aria-label="面包屑" className="flex flex-wrap items-center gap-1 text-xs text-[#8a9099]">
+          <a href="/" className="hover:text-brand">首页</a>
+          <IconChevronRight className="h-3 w-3" />
+          <span className="text-[#3c4048]">{format.toUpperCase()} 格式</span>
         </nav>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="格式落地页切换">
+
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto" role="group" aria-label="格式落地页切换">
           {formats.map((f) => (
             <a
               key={f}
               href={`/formats/${f}/`}
-              className={`rounded-full px-3.5 py-1 text-xs font-medium ${
+              className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium transition ${
                 f === format
-                  ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-600 hover:border-slate-400"
+                  ? "bg-ink text-white"
+                  : "bg-[#f3f4f6] text-[#4b5563] hover:bg-[#e7e9ed] hover:text-ink"
               }`}
             >
               {f.toUpperCase()}
             </a>
           ))}
         </div>
-        <h1 className="text-2xl font-semibold">{format.toUpperCase()} 格式资源</h1>
-        {FORMAT_DESCRIPTIONS[format] && <p className="max-w-3xl text-sm text-slate-600">{FORMAT_DESCRIPTIONS[format]}</p>}
-        <p className="text-xs text-slate-500">共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}</p>
 
-        <form action={`/formats/${format}/`} method="get" className="flex max-w-md gap-2">
-          <input
-            type="search"
-            name="q"
-            defaultValue={q}
-            placeholder={`在 ${format.toUpperCase()} 资源内搜索…`}
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-slate-500"
-          />
-          <button type="submit" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs hover:bg-slate-100">搜索</button>
-          {q && <a href={`/formats/${format}/`} className="self-center text-xs text-slate-500 hover:underline">清除</a>}
-        </form>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">{format.toUpperCase()} 格式模型</h1>
+            {FORMAT_DESCRIPTIONS[format] && (
+              <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-[#6b7280]">{FORMAT_DESCRIPTIONS[format]}</p>
+            )}
+            <p className="mt-2 text-xs text-[#8a9099]">
+              共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}
+            </p>
+          </div>
+
+          <form action={`/formats/${format}/`} method="get" className="w-full max-w-xs">
+            <div className="flex items-center gap-2 rounded-full bg-[#f3f4f6] px-3.5 py-2 transition focus-within:bg-white focus-within:ring-2 focus-within:ring-brand/40">
+              <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#8a9099]" />
+              <input
+                type="search"
+                name="q"
+                defaultValue={q}
+                placeholder={`在 ${format.toUpperCase()} 资源内搜索…`}
+                className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-[#9ca3af]"
+              />
+              <button type="submit" className="shrink-0 text-xs font-medium text-brand hover:underline">搜索</button>
+            </div>
+          </form>
+        </div>
+
+        {q && (
+          <p className="text-xs text-[#6b7280]">
+            当前搜索：<span className="font-medium text-ink">「{q}」</span>
+            <a href={`/formats/${format}/`} className="ml-3 text-brand hover:underline">清除</a>
+          </p>
+        )}
       </div>
 
       {assets.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-          {q ? `没有匹配的 ${format.toUpperCase()} 资源，试试其他关键词。` : `暂无 ${format.toUpperCase()} 格式已上架资源。`}
-        </p>
+        <div className="rounded-2xl border border-dashed border-[#dfe2e7] bg-[#fafbfc] p-12 text-center">
+          <IconCube className="mx-auto h-10 w-10 text-slate-300" />
+          <p className="mt-3 text-sm font-medium text-[#4b5563]">
+            {q ? `没有匹配的 ${format.toUpperCase()} 资源` : `暂无 ${format.toUpperCase()} 格式已上架资源`}
+          </p>
+          {q && <p className="mt-1 text-xs text-[#9ca3af]">试试其他型号或标准关键词。</p>}
+        </div>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:gap-x-6 2xl:grid-cols-5">
           {assets.map((a) => (
             <AssetCard
               key={a.slug}
@@ -118,6 +142,7 @@ export default async function FormatLandingPage({ params, searchParams }: PagePr
               kind={a.kind}
               thumbUrl={firstPreviewImageUrl(previewById.get(a.id) ?? null)}
               formats={a.formats}
+              downloads={a.downloads}
             />
           ))}
         </div>

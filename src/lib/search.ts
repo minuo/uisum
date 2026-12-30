@@ -12,6 +12,7 @@ export interface PublicSearchItem {
 
 export interface PublicBrowseItem extends PublicSearchItem {
   formats: string[];
+  downloads: number;
 }
 
 export interface PublicSearchInput {
@@ -31,23 +32,32 @@ export interface PublicBrowseQueryInput {
 
 const FORMAT_PATTERN = /^[a-z0-9]{1,12}$/;
 
-// 批量补全资源可用格式列表（去重排序），避免 N+1 查询。
+// 批量补全资源可用格式列表与累计下载次数，避免 N+1 查询。
 async function attachFormats(items: PublicSearchItem[]): Promise<PublicBrowseItem[]> {
   if (items.length === 0) return [];
   const ids = items.map((i) => BigInt(i.id));
-  const rows = await prisma.assetFile.findMany({
-    where: { assetId: { in: ids } },
-    select: { assetId: true, format: true },
-  });
+  const [rows, downloadGroups] = await Promise.all([
+    prisma.assetFile.findMany({
+      where: { assetId: { in: ids } },
+      select: { assetId: true, format: true },
+    }),
+    prisma.downloadLog.groupBy({
+      by: ["assetId"],
+      where: { assetId: { in: ids } },
+      _count: { _all: true },
+    }),
+  ]);
   const byAsset = new Map<string, Set<string>>();
   for (const r of rows) {
     const key = r.assetId.toString();
     if (!byAsset.has(key)) byAsset.set(key, new Set());
     byAsset.get(key)!.add(r.format.toLowerCase());
   }
+  const downloadsByAsset = new Map(downloadGroups.map((g) => [g.assetId.toString(), g._count._all]));
   return items.map((i) => ({
     ...i,
     formats: [...(byAsset.get(i.id) ?? [])].sort(),
+    downloads: downloadsByAsset.get(i.id) ?? 0,
   }));
 }
 
@@ -158,9 +168,9 @@ export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<
 }
 
 /**
- * 公网 API 检索兼容入口（契约返回字段不含 formats，供 GET /api/search/ 使用）。
+ * 公网 API 检索兼容入口（契约返回字段不含 formats/downloads，供 GET /api/search/ 使用）。
  */
 export async function searchPublishedAssets(input: PublicSearchInput): Promise<PublicSearchItem[]> {
   const { items } = await queryPublicAssets({ q: input.q, format: input.format, take: input.take ?? 24 });
-  return items.map(({ formats: _formats, ...rest }) => rest);
+  return items.map(({ formats: _formats, downloads: _downloads, ...rest }) => rest);
 }

@@ -12,12 +12,12 @@ export function FormatPills({
   if (options.length === 0) return null;
   const pill = (active: boolean) =>
     active
-      ? "rounded-full bg-slate-900 px-3 py-1 text-xs font-medium text-white"
-      : "rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:border-slate-400 hover:text-slate-900";
+      ? "inline-flex shrink-0 items-center rounded-full bg-ink px-3.5 py-1.5 text-xs font-medium text-white transition"
+      : "inline-flex shrink-0 items-center rounded-full bg-[#f3f4f6] px-3.5 py-1.5 text-xs text-[#4b5563] transition hover:bg-[#e8eaee] hover:text-ink";
 
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按文件格式筛选">
-      <span className="mr-1 text-xs text-slate-500">格式</span>
+      <span className="mr-0.5 text-xs text-[#9ca3af]">格式</span>
       <a href={makeHref("")} className={pill(!activeFormat)} aria-current={!activeFormat ? "true" : undefined}>
         全部
       </a>
@@ -25,7 +25,7 @@ export function FormatPills({
         const active = activeFormat === opt.format;
         return (
           <a key={opt.format} href={makeHref(opt.format)} className={pill(active)} aria-current={active ? "true" : undefined}>
-            {opt.format.toUpperCase()} <span className={active ? "text-slate-300" : "text-slate-400"}>{opt.count}</span>
+            {opt.format.toUpperCase()} <span className={`ml-1 ${active ? "text-white/65" : "text-[#9ca3af]"}`}>{opt.count}</span>
           </a>
         );
       })}
@@ -48,14 +48,15 @@ export function Pagination({
   const pageNums = Array.from({ length: totalPages }, (_, i) => i + 1).filter(
     (p) => p === 1 || p === totalPages || Math.abs(p - page) <= 2,
   );
-  const linkCls = "rounded border border-slate-300 bg-white px-3 py-1.5 hover:border-slate-500 hover:bg-slate-50";
+  const linkCls =
+    "inline-flex h-9 min-w-9 items-center justify-center rounded-xl border border-[#e8eaee] bg-white px-3 text-sm text-[#4b5563] transition hover:border-brand/40 hover:text-brand";
 
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center gap-2 text-sm">
+    <nav aria-label={label} className="flex flex-wrap items-center justify-center gap-2 pt-6 text-sm">
       {page > 1 ? (
         <a rel="prev" href={makeHref(page - 1)} className={linkCls}>上一页</a>
       ) : (
-        <span className="rounded border border-slate-200 px-3 py-1.5 text-slate-300">上一页</span>
+        <span className="inline-flex h-9 items-center rounded-xl border border-[#f3f4f6] px-3 text-slate-300">上一页</span>
       )}
       {pageNums.map((p, idx) => {
         const prev = pageNums[idx - 1];
@@ -63,7 +64,7 @@ export function Pagination({
           <span key={p} className="flex items-center gap-2">
             {prev !== undefined && p - prev > 1 && <span className="text-slate-400">…</span>}
             {p === page ? (
-              <span aria-current="page" className="rounded bg-slate-900 px-3 py-1.5 text-white">{p}</span>
+              <span aria-current="page" className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl bg-ink px-3 text-white">{p}</span>
             ) : (
               <a href={makeHref(p)} className={linkCls}>{p}</a>
             )}
@@ -73,7 +74,7 @@ export function Pagination({
       {page < totalPages ? (
         <a rel="next" href={makeHref(page + 1)} className={linkCls}>下一页</a>
       ) : (
-        <span className="rounded border border-slate-200 px-3 py-1.5 text-slate-300">下一页</span>
+        <span className="inline-flex h-9 items-center rounded-xl border border-[#f3f4f6] px-3 text-slate-300">下一页</span>
       )}
     </nav>
   );

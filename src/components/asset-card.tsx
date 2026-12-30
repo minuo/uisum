@@ -1,4 +1,5 @@
 import { publicAssetUrl } from "@/lib/env";
+import { IconCube, IconDownload } from "@/components/icons";
 
 interface SheetLike {
   url?: string;
@@ -15,6 +16,12 @@ export function firstPreviewImageUrl(preview: { sheets: unknown } | null | undef
   return null;
 }
 
+function compactCount(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
 export function AssetCard({
   slug,
   title,
@@ -22,6 +29,7 @@ export function AssetCard({
   kind,
   thumbUrl,
   formats,
+  downloads = 0,
 }: {
   slug: string;
   title: string;
@@ -29,36 +37,63 @@ export function AssetCard({
   kind: string;
   thumbUrl?: string | null;
   formats?: string[];
+  downloads?: number;
 }) {
   return (
-    <a
-      href={`/assets/${slug}/`}
-      className="group flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white transition hover:border-slate-400 hover:shadow-sm"
-    >
-      <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-slate-100 bg-slate-50">
+    <a href={`/assets/${slug}/`} className="group flex flex-col" title={summary ? `${title} — ${summary}` : title}>
+      <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-[#f3f4f6] transition-all duration-300 group-hover:shadow-[0_12px_30px_rgba(24,25,28,0.10)] group-hover:-translate-y-0.5">
         {thumbUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={thumbUrl} alt={title} loading="lazy" className="h-full w-full object-cover" />
+          <img
+            src={thumbUrl}
+            alt={title}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
+          />
         ) : (
-          <div className="flex h-full items-center justify-center text-xs text-slate-400">暂无预览图</div>
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-400">
+            <IconCube className="h-8 w-8 text-slate-300" />
+            <span>暂无预览图</span>
+          </div>
         )}
-        <span className="absolute left-2 top-2 rounded bg-white/90 px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-sm">
-          {kind === "3d" ? "3D 模型" : "2D 图纸"}
+
+        <span className="absolute left-2.5 top-2.5 rounded-md bg-white/90 px-1.5 py-0.5 text-[11px] font-medium text-[#4b5563] backdrop-blur">
+          {kind === "3d" ? "3D" : "2D"}
         </span>
-      </div>
-      <div className="flex flex-1 flex-col p-4">
-        <h2 className="line-clamp-2 text-sm font-medium text-slate-900 group-hover:text-blue-700">{title}</h2>
-        <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-slate-500">{summary}</p>
+
         {formats && formats.length > 0 && (
-          <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
-            {formats.map((f) => (
-              <span key={f} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-600">
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1">
+            {formats.slice(0, 2).map((f) => (
+              <span
+                key={f}
+                className="rounded-md bg-ink/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur"
+              >
                 {f}
               </span>
             ))}
-            <span className="ml-auto self-center text-[11px] text-slate-400">免费下载</span>
           </div>
         )}
+
+        <span className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-medium text-brand opacity-0 shadow-sm transition-opacity duration-200 group-hover:opacity-100">
+          <IconDownload className="h-3 w-3" />
+          免费下载
+        </span>
+      </div>
+
+      <div className="px-0.5 pt-2.5">
+        <h2 className="truncate text-[14px] font-medium leading-snug text-ink transition group-hover:text-brand sm:text-[15px]">
+          {title}
+        </h2>
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#8a9099]">
+          <span className="flex min-w-0 items-center gap-1">
+            <IconCube className="h-3.5 w-3.5 shrink-0 text-[#b3b8c2]" />
+            <span className="truncate">{kind === "3d" ? "工业标准模型" : "工程图纸"}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1 tabular-nums text-[#6b7280]" title={`累计下载 ${downloads} 次`}>
+            <IconDownload className="h-3.5 w-3.5" />
+            <span>{compactCount(downloads)}</span>
+          </span>
+        </div>
       </div>
     </a>
   );

@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.5（2026-12-30）
+- 版本：v1.6（2026-12-30）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -90,7 +90,7 @@ pnpm db:seed                 # 基于 Prisma 幂等同步分类种子 db/seed-ca
 pnpm preprocess <dir>        # 本地预校验 meta.json 并打 bundle.zip
 pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅产素材，上架走后台）
 pnpm seed:parts              # 批量建模 19 个标准件并走真实上传→Worker 校验→发布→Outbox 流程上架（幂等，已上架跳过，草稿可断点续传）
-pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：157 项断言（自动干净退出），自动清理临时测试数据与临时 Redis 计数
+pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：160 项断言（自动干净退出），自动清理临时测试数据与临时 Redis 计数
 ```
 
 ### 3.2 本地配置与开发约定
@@ -107,7 +107,7 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 - 地址：**http://localhost:3000/admin/**（注意带尾斜杠；未带会 308 到 `/admin/`）。
 - 功能（已对齐 P0 本地闭环契约）：
   - 登录：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）。
-  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台 header、搜索框、`max-w-6xl` 容器与 footer**；后台采用独立 sticky 顶栏 + **五 Tab**（「资源管理 / 上传新资源 / 301 映射 / 侵权投诉 / 数据看板」，`.adm-page` 容器最大宽 1400px，Tab 栏窄屏可横向滚动）。
+  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台左侧栏、吸顶搜索顶栏、`max-w-[1560px]` 容器与 footer**；后台采用独立 sticky 顶栏 + **五 Tab**（「资源管理 / 上传新资源 / 301 映射 / 侵权投诉 / 数据看板」，`.adm-page` 容器最大宽 1400px，Tab 栏窄屏可横向滚动）。
   - 资源管理：状态统计卡片点击筛选（含「Outbox 待同步/异常」快捷筛选）、关键词搜索；表格含分类 chip、预览状态、`last_outbox` 缓存同步状态列（已同步 v / pending / failed 及 `retry_count` 与 `last_error`）；存在校验中或同步中记录时每 4 秒静默自动刷新。
   - 审核操作：待审核一键「发布」；已上架提供「编辑」（弹窗改 `title/summary/tags`，调 `PATCH`，同事务 version+1 重发）与「重同步」（重发 `ASSET_UPDATED` 事件刷缓存）与「下架」；已下架（`unpublished`）提供「重新上架」（直接调 review publish）与「重传」；`draft`/`rejected`/`unpublished` 均提供「重传」（切到上传 Tab 的**重传模式**，直接往原资源 ID 传 zip 重新校验，不新建草稿）；`rejected` 不可直接发布（须重传校验通过）；已上架不提供「退回」按钮；退回/下架改用页面内弹窗填写原因（替代 `window.prompt`）。
   - `queued: false` 提示区分：仅对已上架发布/重发/下架且 `queued=false` 弹出琥珀色 `warn` 提示（事件已入库留 `pending`，补偿任务自动重投）；未上架资源 PATCH 返回的 `queued:false` 属正常（不发队列），提示普通保存成功。消息条固定吸顶可关闭（ok/info 6 秒自动消失，warn/err 手动关闭）。
@@ -155,7 +155,7 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 - `pg_trgm`：中文 **≥3 字**子串与型号（如「六角法兰」「DN65」）走 GIN；2 字中文词（如「法兰」）构不出 3-gram，`ILIKE` 退化为顺序扫描（验证期几千条仍毫秒级，不装 zhparser）。
 - `to_tsvector('simple', ...)`：把中英混排里的英文/型号（`STEP`、`PL-RF`）拆成独立 token，**不对中文分词**。SQL 中 `'simple'` 必须写成内联常量（Prisma `$queryRaw` 绑定参数会被推断为 `text` 导致 `to_tsvector(text, text) 42883` 错误）。
 - **公网搜索实现（`src/lib/search.ts` + `GET /api/search/`）**：仅查 `status='published'`；排序权重为 `title` ILIKE 包含（100）+ `slug` 包含（40）+ `summary` 包含（20）+ tags 精确命中（60）/ tags ILIKE 参与 WHERE + `similarity(title,q)*50` + simple tsvector 命中（30），解决 2 字中文词（如「法兰」）pg_trgm 相似度极低的问题；接口支持 `q`（≤100 字）与 `format`（`^[a-z0-9]{1,12}$`），公开 API 返回契约不变。
-- **前台浏览/分页内部查询（`queryPublicAssets`）**：在 `searchPublishedAssets` 之上统一支持 `q`、`format`、`categorySlug`（`c.slug = X OR c.slug LIKE 'X/%'` 子树聚合）、`sort`（`relevance/newest/title`）与 `take/skip` 分页，通过窗口函数 `COUNT(*) OVER()` 一次返回真实 `total`（越界空页补一次精确 count），并批量补全每个资源的 `formats` 列表供卡片格式徽标展示（无 N+1）。首页 `/`、分类页 `/categories/`、格式页 `/formats/` 共用此函数；首页 `?page=N` 属于筛选参数，`noindex, follow` 且 canonical 回 `/`。
+- **前台浏览/分页内部查询（`queryPublicAssets`）**：在 `searchPublishedAssets` 之上统一支持 `q`、`format`、`categorySlug`（`c.slug = X OR c.slug LIKE 'X/%'` 子树聚合）、`sort`（`relevance/newest/title`）与 `take/skip` 分页，通过窗口函数 `COUNT(*) OVER()` 一次返回真实 `total`（越界空页补一次精确 count），并批量补全每个资源的 `formats` 列表与 `downloads`（`downloadLog.groupBy` 累计次数，无 N+1）供卡片徽标与下载指标展示；公开 API 经 `searchPublishedAssets` 剥离这两个内部字段、契约不变。首页 `/`、分类页 `/categories/`、格式页 `/formats/` 共用此函数；首页 `?page=N` 属于筛选参数，`noindex, follow` 且 canonical 回 `/`。
 
 ### 4.3 P2 积分扣减事务骨架（预留）
 
@@ -262,7 +262,7 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - **验证 ④（301 / `/go/` / robots / 分类分页）**：301 登记尾斜杠规范化、自循环 400、旧路径访问返回 **301** 与正确 `Location`、GET 列表可查；`/go/` 正常 302 替换 `{tag}` 与 no-store、`javascript:` 目标返回 502、未知渠道 404；详情页含 `/go/` 链接且 `rel="sponsored nofollow"`；robots.txt 禁抓 `/api/`、`/go/`、`/admin/` 但**允许抓 `/preview/`**；父级分类页聚合子级资源且进 sitemap、`/page/1/` **308** 回基础页、越界页码 404、分类筛选参数 `noindex` canonical 回基础页。
    - **验证 ⑤（安全头 / 合规四页 / 下载幂等并发 / 投诉下架闭环）**：全站带 `X-Content-Type-Options: nosniff`；首页页脚含四个合规页真实链接且无「待上线前补齐」占位文案；`/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 均 200 + self canonical + index 且收录进 `sitemap-static.xml`（`sitemap.xml` 索引含 `sitemap-static.xml`）；详情页含带预填 `?target=` 的投诉链接与 `data-ad-slot="detail-sidebar"` 广告占位；非法 `Idempotency-Key` 返回 400，**8 个并发（本地 PGlite `maxConnections=50`、Prisma `connection_limit=5`，测试用 `Promise.allSettled` 等全部请求落地再清理）同幂等键请求全部 200、返回同一 `grant_token` 且 DB 仅 1 条凭证**；未鉴权访问后台投诉接口被拒；说明不足 20 字 400；蜜罐命中不入库；正式提单关联 `asset_id` → 后台「下架并结案」使资源立即 `unpublished`、工单 `actioned`、下载闸门 409 → 随机独立测试 IP 连发 6 次投诉验证前 5 次受理、第 6 次 429。
    - **验证 ⑥（前台筛选浏览、相关资源、联盟 Redis 计数与数据看板）**：首页含分类导览与格式胶囊、`/?format=stl` noindex + canonical `/`、无结果关键词空态；分类页 `?format=stl` 与 `?format=dxf` 按 Prisma 真实 count 过滤且 `noindex` + canonical 回基础分类页；父级子分类导航与二级面包屑/同级胶囊齐全；`/formats/stl/` 卡片与格式互切、`?q=DN65` 检索命中；详情「相关资源」不含自身链接且仍无 `3DModel`；临时渠道 `verify-stats` 2 次 `/go/` 跳转后 Redis 总键与当日 hash 精确为 2；`/api/admin/stats/` 未鉴权 401、鉴权后 200 且 14 天序列/下载统计/探针渠道/格式分布完整（脚本结束时连同 `verify-ok` 的临时点击计数一并 `DEL`/`HDEL` 清理，只保留 `demo-hardware`）。
-   - **最近实测**：2026-12-30 本地实跑 **157 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck` 与 `pnpm test`（**18 个单测**，含 `tests/browse-stats.test.ts` 的浏览 URL 构造、页码解析与 UTC 日序列补零用例）通过；Playwright 实测首页/分类/格式/详情相关资源/后台「数据看板」SVG 图渲染及移动端 390px 横向溢出检查（0 溢出、0 页面 JS 错误）。测试后库内 `takedown_requests` 为 0、Outbox 全部 `processed`。
+   - **最近实测**：2026-12-30 本地实跑 **160 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck` 与 `pnpm test`（**18 个单测**）通过；Playwright 实测 MakerWorld 风格新界面：首页横幅/分类胶囊/卡片悬浮绿色「免费下载」、侧栏单项激活高亮、详情页缩略图切换（计数变为 2/4）与绿色主按钮真实下载 `dn65-pn10-flange.stl`、移动端 390px 抽屉开合与 5 类页面 0 横向溢出、0 页面 JS 错误。测试后库内 `takedown_requests` 为 0、Outbox 全部 `processed`。
 
 ---
 
@@ -401,7 +401,12 @@ bundle.zip（解压后的目录结构）
 
 - **通用 CAD 内核**：`src/lib/cad-kit.ts` 提炼 `MeshBuilder`（带洞任意多边形平面三角化、外壁拉伸、台阶环、90° 弯管扫掠、逐边配对水密流形断言与正有向体积校验、二进制 STL 导出、4 视角 z-buffer 渲染 WebP，取景缩放按包围盒最大边 `250/span` 自适应防斜角裁边）。螺母、弯头与法兰新增件均由它生成（螺母单壳体 504 面；弯头 14,112 面）。
 - **一键扩充目录**：`pnpm seed:parts`（`src/scripts/seed-standard-parts.ts`，可选参数如 `pnpm seed:parts flange` 按子串过滤）为每个零件在 `.data/seed-parts/<slug>/` 产 STL、4 张 WebP 与 `meta.json`，调用 `pnpm preprocess` 打包后经 HTTP 调真实 Admin 接口（使用 `env.ADMIN_API_TOKEN`/`ADMIN_CSRF_TOKEN`，不硬编码 Token）上传、等待在线 Worker 9 步校验（分类以 meta.json 自动挂载）、人工发布接口发布并等待 Outbox `processed`。幂等：已 `published` 跳过，未上架草稿断点续传（复用原资源 ID），兼容创建接口 `201` 返回。
-- **前台卡片与目录导览**：统一组件 `src/components/asset-card.tsx`（`firstPreviewImageUrl` 取 `asset_previews.sheets[0]` 经 `publicAssetUrl` 拼接 CDN/公开域名），卡片底部展示 `STL` 等可用格式徽标与「免费下载」提示；首页默认展示最新 24 个已上架资源（超过 24 个经 `?page=N` 分页），顶部新增「按分类浏览」面板（机械零件总数与 8 个二级分类胶囊含计数，0 资源分类淡色显示但可进入空态）与格式筛选胶囊（仅列有已上架资源的格式及计数）。分类页展示面包屑（`首页 / 父分类 / 当前分类`）与层级导航胶囊。详情页底部新增「相关资源」区块（同分类其他已上架资源最多 6 个，带「查看更多分类 →」链接与格式徽标，不含自身链接，仍不输出 `3DModel`）。顶栏（`SiteChrome`）新增「分类」入口，移动端增加独立分类/格式快捷行并适配 390px 宽度（实测 5 类页面 `scrollWidth == innerWidth`，0 横向溢出）。
+- **前台整体视觉与交互结构（v1.6 参考 MakerWorld 重构）**：
+  - **全局外壳（`SiteChrome`）**：`RootLayout`（`force-dynamic`）服务端查询分类树与格式计数并映射为纯 JSON 传入客户端 `SiteChrome`。桌面端左侧固定 **228px 白色侧边栏**（Logo、「发现精选 / 全部分类」、格式专区 STL/STEP/DXF 带计数、「模型分类」树含小图标与计数、底部合规与管理后台链接），当前分类采用 `bg-brand-soft text-brand` 浅绿底高亮且**仅高亮最精确节点**；右侧主区配 **64px 吸顶毛玻璃顶栏 + 大圆角胶囊搜索框**（`bg-[#f3f4f6]` focus 时白底加品牌绿 ring）与「免费 · 免登录」绿标。移动端（`<1024px`）侧边栏收起为**抽屉菜单**（遮罩、Esc 关闭、路由切换自动关闭、锁定背景滚动），顶栏提供汉堡按钮与紧凑搜索。品牌主色 `brand = #00ae42`（hover `#009639`），激活胶囊用墨色 `ink = #18191c` 圆角 pill。
+  - **卡片（`AssetCard`）**：无边框卡片——`aspect-square` 圆角 16px 浅灰底大图（与 400×400 预览图比例一致），悬浮时图片 `scale-[1.06]` 放大、卡片上浮并投柔和阴影、左下角浮现品牌绿「免费下载」胶囊；左上 `3D/2D` 半透徽标、右下 `STL` 墨色格式徽标；图下方**单行截断标题**（悬浮变绿）+ 底部信息行（左「工业标准模型」、右下载图标与真实累计下载次数 `compactCount` 格式化）。
+  - **首页与列表页**：首页首屏为非筛选态展示深绿工业渐变 Banner（H1、标准号副标题、`DN65/PN10/法兰/螺母/弯头` 热门搜索胶囊、3 格数据指标），下方为横向可滚动（`.no-scrollbar`）「按分类浏览」短名胶囊条（`category-meta.ts` 提供短名与图标映射），「精选模型」标题行右侧放格式筛选 `FormatPills`（与分类胶囊避免双「全部」堆叠）；网格为 `grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5` 每页 24 条。分类页含面包屑、分类图标标题头、分类内胶囊搜索框、横向子分类/同级胶囊流（短名与「父类（全部）」并存）与格式筛选条；格式页含 `格式落地页切换` 胶囊与卡片网格。
+  - **详情页**：`lg:grid-cols-12` 双栏——左栏为 `PreviewGallery`（主图 `aspect-square` + `n/N` 角标 + 新窗口「原图」+ 缩略图点击切换带 `aria-label="查看第 i 张预览图"` + PDF 图纸按钮），下方依次是模型说明与可点击搜索的标签胶囊、6 格技术参数卡（单位/面数/包围盒/水密性/打印适用性/导出格式）、来源与授权；右栏 `lg:sticky lg:top-24` 吸顶面板含 H1、分类与免登录徽标、累计下载次数与已审核标识、`DownloadButton`（首个变体 `primary` 为 `bg-brand` 品牌绿大按钮，其余描边样式），底部保留联盟推荐（`rel="sponsored nofollow"`）、`AdSlot` 侵权广告位占位与侵权投诉入口；底部「相关资源」同样用新 4/5 列卡片栅格，仍不输出 `3DModel`。
+  - **合规页**：`LegalShell` 限宽 `max-w-5xl`，内部链接统一品牌绿。
 
 ---
 
@@ -424,3 +429,4 @@ bundle.zip（解压后的目录结构）
 - v1.3（2026-12-30）：文档一致性核对与本地闭环继续推进（按择优原则统一文档与代码）——修复并打通：① 详情页下载按钮原直接 `<a>` 链 JSON API 的问题，改 `DownloadButton` 客户端一键下载，私有桶支持白名单 `filename` 使下载文件名为 `<slug>.<format>`；② `rejected`/`unpublished` 重传与 `unpublished` 直接重新上架（后台 UI 重传模式 + 重新上架按钮），`complete` 改原子抢占 + 投递失败回滚 `uploaded`(503) + `jobId` 用时间戳后缀避免同 version 重传被 BullMQ 去重；③ Worker 按 `meta.json classification.categories` 同步挂载分类并拒绝不存在的分类（`CATEGORY_NOT_FOUND`），Admin 创建 `category_slugs` 改选填；④ `url_redirects` 原只写不读问题，补 `GET` 列表、防自循环规范化，新增 `src/app/[...slug]/route.ts` 兜底 301 消费与后台「301 映射」Tab；⑤ `/go/:id/` 增加 JSON 容错与 http/https 协议白名单，详情页加 `AFFILIATE_CHANNELS` 联盟推荐位（`rel="sponsored nofollow"`）并预置本地演示渠道 `demo-hardware`；⑥ 分类页实现分页 `/page/N/`（每页 24 条、`/page/1/` 308 归一、越界 404）与父级聚合子级资源，sitemap 仅收真实存在父级路径；⑦ `robots.txt` 移除 `/preview/` Disallow 允许抓取预览图；⑧ 文档修正 `asset_reviews.decision` 枚举、下载错误码与 `download_grants` 落表说明、管理员配额推迟说明等不一致处。`pnpm verify:p0` 扩展至 96 项断言全部通过并干净退出；Playwright 实测浏览器下载得到 `dn65-pn10-flange.stl` 且 SHA-256 一致。
 - v1.4（2026-12-30）：代码审查修复、B6 合规闭环与内容冷启动——① 修复：分类种子此前未入库脚本导致全新环境缺失，补 `db/seed-categories.sql`（9 个分类）并在 `local-pg` 启动时幂等执行，新增无需 psql 的 `pnpm db:seed` 与 `pnpm db:upgrade`（自动执行 `db/migrations/*.sql`）；修复下载 `Idempotency-Key` 并发撞 `P2002` 500 问题（捕获重查同一 token）与并发删除 `P2003`（返回 409），增加格式白名单；修复 S3 模式下公开桶 `signUrl` 误走签名 URL 问题；统一 `setSubjectCookie` 按协议决定 `Secure`；`next.config.ts` 增加 `nosniff` 等 3 个安全响应头。② B6 合规：新增 `/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 四页 + `LegalShell` 版式 + 页脚真实链接 + `sitemap-static.xml` 收录进 `sitemap.xml`；新增第 15 张表 `takedown_requests`（DDL + Prisma + 幂等迁移）、公开投诉 `POST /api/takedown/`（蜜罐 + 每 IP 5 次/小时限流 + slug 解析关联）、后台 `GET /api/admin/takedowns/` 与 `POST /api/admin/takedowns/:id/` 及「侵权投诉」Tab（一键下架结案 / 驳回，自动刷新资源列表）；详情页加「侵权投诉 / 权利异议」预填链接与 `AdSlot` 广告位占位组件。③ 内容与工具：提炼通用几何内核 `src/lib/cad-kit.ts`，新增 `pnpm seed:parts`（`seed-standard-parts.ts`）生成并走完整上传校验发布流程上架 19 个核对过标准尺寸的标准件（10 个 HG/T PN10 PL-RF 法兰、5 个 GB/T 6170 螺母、4 个 GB/T 12459 LR 90° 弯头），全站已上架达 **21 个**；首页与分类页改 `AssetCard` 缩略图卡片；弯头取景系数调为 250 并刷新 4 个弯头预览图。④ 验证：单测增至 11 个全部通过，`pnpm verify:p0` 扩展至 **136 项断言**全部通过并干净退出；Playwright 实测浏览器投诉提交、后台工单面板与页面渲染通过，测试数据全部清理。
 - v1.5（2026-12-30）：本地体验打磨与运营看板闭环——① 稳定性：根治 PGlite `maxConnections=10` 被 Web/Worker 默认大连接池 idle 占满导致 CLI/新查询挂起的问题（PGlite socket 默认上限调 50、Prisma 默认补 `connection_limit=5`）。② 前台浏览与筛选：新增 `src/lib/browse-url.ts` 与 `queryPublicAssets`（支持分类子树、格式、`q` 相关性含 tags 权重、真实 `total` 分页与批量格式徽标）；首页加「按分类浏览」面板与格式筛选胶囊、每页 24 分页；**修复分类页 metadata 声明 `?format=` 筛选 noindex 但查询未实际过滤的不一致**，分类页补面包屑、子分类/同级导航胶囊、本分类搜索与保留筛选的分页链接；`/formats/<fmt>/` 改格式互切胶囊 + 说明文案 + 缩略图卡片 + `?q=`/`?page=` 分页；详情页加「相关资源」；顶栏加「分类」入口与移动端快捷行。③ 联盟计数与数据看板：`/go/:id/` 仅写 Redis 原子累加总点击与日 hash（失败不阻塞 302）；新增鉴权接口 `GET /api/admin/stats/` 与后台第 5 个 Tab「数据看板」（KPI 卡、14 天 SVG 双柱趋势、格式分布、渠道点击、Top 10 下载排行）。④ 验证：单测增至 18 个全通过，`pnpm verify:p0` 扩至 **157 项断言**全部通过（统一验证①～⑥分组编号，清理临时渠道 Redis 点击计数）；Playwright 截图核对桌面与 390px 移动端无横向溢出、0 JS 报错。文档修正 PGlite 并发上限、五 Tab、136 项断言等过时描述。
+- v1.6（2026-12-30）：参考 MakerWorld（makerworld.com/zh）的前端布局、视觉节奏与交互结构重构前台（不复制其商标素材，沿用 UISUM 品牌）：① 全局框架改为桌面固定 228px 左侧分类/格式导航栏 + 吸顶胶囊搜索顶栏 + 品牌绿 `#00ae42` 主行动色与墨色圆角激活胶囊，移动端改抽屉菜单与遮罩；根布局动态加载侧边导航数据并对失败降级。② 卡片改为无边框圆角正方形大图、悬浮缩放与「免费下载」浮标、单行标题与真实下载次数指标行（`queryPublicAssets` 批量 groupBy 附带 `downloads`，公开 `/api/search/` 返回字段不变）。③ 首页改深绿 Banner + 热门关键词 + 横向短名分类胶囊流 + 4/5 列网格；分类页与格式页统一胶囊与栅格风格；详情页改 `PreviewGallery` 主图缩略图切换画廊 + 右侧吸顶绿色下载面板 + 6 格技术参数表。④ 验证：`verify:p0` 扩至 **160 项断言**全部通过，单测 18 个通过，Playwright 实测桌面与移动端视觉、缩略图切换、一键下载与抽屉菜单均通过。

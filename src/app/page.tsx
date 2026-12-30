@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { queryPublicAssets } from "@/lib/search";
 import { loadCategoryNavTree, loadPublishedFormatCounts } from "@/lib/category-browse";
 import { homeBrowseHref, parsePageParam } from "@/lib/browse-url";
+import { shortCategoryName } from "@/lib/category-meta";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { FormatPills, Pagination } from "@/components/browse-filters";
+import { CategoryIcon, IconCube, IconDownload, IconShield } from "@/components/icons";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -48,79 +50,149 @@ export default async function HomePage({ searchParams }: PageProps) {
     : [];
   const previewById = new Map(previewRows.map((p) => [p.assetId.toString(), p]));
 
-  return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">工业图纸与 3D 模型资料库</h1>
-        <p className="mt-2 text-sm text-slate-600">全部免费、免登录下载；每个资源附格式、单位与几何参数，先看预览再决定。</p>
-        <form action="/" method="get" className="mt-4 flex max-w-xl gap-2">
-          {format && <input type="hidden" name="format" value={format} />}
-          <input
-            type="search"
-            name="q"
-            defaultValue={q}
-            placeholder="搜索型号或标准，如 DN65、PN10、法兰、轴承座…"
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500"
-          />
-          <button type="submit" className="shrink-0 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white hover:bg-slate-700">搜索</button>
-          {(isFiltering || page > 1) && <a href="/" className="self-center text-xs text-slate-500 hover:text-slate-900 hover:underline">清除</a>}
-        </form>
-        <div className="mt-3">
-          <FormatPills options={formatCounts} activeFormat={format} makeHref={(f) => homeBrowseHref({ q, format: f })} />
-        </div>
-      </div>
+  const showHero = !isFiltering && page === 1;
+  const allCategories = navTree.flatMap((r) => r.children);
+  const hotKeywords = ["DN65", "PN10", "法兰", "螺母", "弯头"];
 
-      {!isFiltering && navTree.length > 0 && (
-        <section aria-label="按分类浏览" className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
-          {navTree.map((root) => (
-            <div key={root.slug}>
-              <div className="flex flex-wrap items-center gap-3">
-                <a href={`/categories/${root.slug}/`} className="text-sm font-semibold text-slate-900 hover:text-blue-700 hover:underline">
-                  {root.name} <span className="font-normal text-slate-500">({root.count})</span> →
-                </a>
+  return (
+    <div className="space-y-7">
+      {showHero ? (
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#15291e] via-[#123a24] to-[#0a6e30] px-6 py-7 text-white sm:px-8 sm:py-9">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-15"
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 85% 20%, rgba(255,255,255,0.45), transparent 40%), linear-gradient(rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.08) 1px, transparent 1px)",
+              backgroundSize: "auto, 32px 32px, 32px 32px",
+            }}
+          />
+          <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+            <div className="max-w-2xl space-y-3.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-xs font-medium text-[#b9f6ca] ring-1 ring-white/15">
+                <IconShield className="h-3.5 w-3.5" />
+                标准建模 · 免费免登录下载
+              </span>
+              <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+                工业标准件与 3D 模型资料库
+              </h1>
+              <p className="text-sm leading-relaxed text-white/75">
+                HG/T 20592 法兰 · GB/T 6170 螺母 · GB/T 12459 弯头，真实尺寸建模并附几何与水密性参数。
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                <span className="mr-1 text-white/60">热门搜索</span>
+                {hotKeywords.map((kw) => (
+                  <a
+                    key={kw}
+                    href={`/?q=${encodeURIComponent(kw)}`}
+                    className="rounded-full bg-white/12 px-3 py-1 text-white/90 ring-1 ring-white/10 transition hover:bg-white/22"
+                  >
+                    {kw}
+                  </a>
+                ))}
               </div>
-              {root.children.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {root.children.map((child) => (
-                    <a
-                      key={child.slug}
-                      href={`/categories/${child.slug}/`}
-                      className={`rounded-md border px-2.5 py-1 text-xs transition ${
-                        child.count > 0
-                          ? "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400 hover:bg-white"
-                          : "border-slate-100 bg-white text-slate-400 hover:border-slate-200"
-                      }`}
-                    >
-                      {child.name} <span className="ml-0.5 text-slate-400">{child.count}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
             </div>
-          ))}
+
+            <div className="grid grid-cols-3 gap-3 lg:min-w-[330px] lg:grid-cols-1 lg:gap-2.5 xl:grid-cols-3">
+              <div className="rounded-2xl bg-white/10 p-3.5 ring-1 ring-white/12 backdrop-blur-sm lg:col-span-1">
+                <div className="text-2xl font-bold tabular-nums">{total}</div>
+                <div className="mt-0.5 text-xs text-white/70">已上架模型</div>
+              </div>
+              <div className="rounded-2xl bg-white/10 p-3.5 ring-1 ring-white/12 backdrop-blur-sm">
+                <div className="text-2xl font-bold tabular-nums">{allCategories.length}</div>
+                <div className="mt-0.5 text-xs text-white/70">细分类目</div>
+              </div>
+              <div className="rounded-2xl bg-white/10 p-3.5 ring-1 ring-white/12 backdrop-blur-sm">
+                <div className="text-2xl font-bold text-[#7bf0a4]">100%</div>
+                <div className="mt-0.5 text-xs text-white/70">免费直链</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="space-y-2 pt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">
+            {q ? `搜索「${q}」` : "筛选模型"}
+          </h1>
+          <p className="text-sm text-[#6b7280]">
+            找到 <span className="font-semibold text-ink">{total}</span> 个匹配的已上架资源
+            {q || format ? (
+              <a href="/" className="ml-3 text-xs text-brand hover:underline">清除筛选条件</a>
+            ) : null}
+          </p>
+        </div>
+      )}
+
+      {!isFiltering && allCategories.length > 0 && (
+        <section aria-label="按分类浏览" className="space-y-3.5">
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+            <span className="mr-1 inline-flex shrink-0 items-center rounded-full bg-ink px-4 py-2 text-sm font-medium text-white">
+              全部
+            </span>
+            {allCategories.map((c) => (
+              <a
+                key={c.slug}
+                href={`/categories/${c.slug}/`}
+                title={`${c.name}（${c.count} 个资源）`}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm transition ${
+                  c.count > 0
+                    ? "bg-[#f3f4f6] text-[#3c4048] hover:bg-[#e7e9ed] hover:text-ink"
+                    : "bg-[#f7f8f9] text-[#a5abb5] hover:bg-[#eef0f3]"
+                }`}
+              >
+                <CategoryIcon slug={c.slug} className="h-3.5 w-3.5 text-[#7d8590]" />
+                <span>{shortCategoryName(c.slug, c.name)}</span>
+                <span className="text-xs text-[#9ca3af]">{c.count}</span>
+              </a>
+            ))}
+            <a
+              href="/categories/mechanical/"
+              className="shrink-0 rounded-full px-3 py-2 text-xs font-medium text-brand transition hover:bg-brand-soft"
+            >
+              查看全部 →
+            </a>
+          </div>
         </section>
       )}
 
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900">
-            {isFiltering ? "筛选结果" : "最新上架"}
-            <span className="ml-2 text-xs font-normal text-slate-500">共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}</span>
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f3f4f6] pb-3.5">
+          <h2 className="text-lg font-semibold text-ink">
+            {isFiltering ? "筛选结果" : page > 1 ? "最新上架" : "精选模型"}
+            <span className="ml-2.5 text-xs font-normal text-[#9ca3af]">
+              共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}
+            </span>
           </h2>
-          {isFiltering && (
-            <p className="text-xs text-slate-500">
-              {q ? <>关键词「{q}」 </> : null}
-              {format ? <>格式 {format.toUpperCase()}</> : null}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-4">
+            <FormatPills
+              options={formatCounts}
+              activeFormat={format}
+              makeHref={(f) => homeBrowseHref({ q, format: f })}
+            />
+            <span className="hidden items-center gap-1 text-xs font-medium text-brand xl:inline-flex">
+              <IconDownload className="h-3.5 w-3.5" /> 无需注册登录
+            </span>
+          </div>
         </div>
 
         {assets.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-            {isFiltering ? "没有匹配的资源，试试标准号（如 HG/T 20592）或型号，或清除筛选条件。" : "暂无已上架资源。完成本地预处理与 Admin 审核后即可显示。"}
-          </p>
+          <div className="rounded-2xl border border-dashed border-[#dfe2e7] bg-[#fafbfc] p-12 text-center">
+            <IconCube className="mx-auto h-10 w-10 text-slate-300" />
+            <p className="mt-3 text-sm font-medium text-[#4b5563]">
+              {isFiltering ? "没有匹配的资源" : "暂无已上架资源"}
+            </p>
+            <p className="mt-1.5 text-xs text-[#9ca3af]">
+              {isFiltering
+                ? "试试标准号（如 HG/T 20592、GB/T 6170）或型号（如 DN65），或清除筛选条件。"
+                : "完成本地预处理与 Admin 审核后即可显示。"}
+            </p>
+            {isFiltering && (
+              <a href="/" className="mt-4 inline-block rounded-full bg-brand px-5 py-2 text-xs font-medium text-white hover:bg-brand-hover">
+                清除筛选，浏览全部
+              </a>
+            )}
+          </div>
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:gap-x-6 2xl:grid-cols-5">
             {assets.map((asset) => (
               <AssetCard
                 key={asset.slug}
@@ -130,6 +202,7 @@ export default async function HomePage({ searchParams }: PageProps) {
                 kind={asset.kind}
                 thumbUrl={firstPreviewImageUrl(previewById.get(asset.id) ?? null)}
                 formats={asset.formats}
+                downloads={asset.downloads}
               />
             ))}
           </div>

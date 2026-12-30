@@ -4,8 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { queryPublicAssets } from "@/lib/search";
 import { loadCategoryNavTree, loadPublishedFormatCounts, type CategoryNavNode } from "@/lib/category-browse";
 import { categoryBrowseHref } from "@/lib/browse-url";
+import { shortCategoryName, CATEGORY_TAGLINES } from "@/lib/category-meta";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { FormatPills, Pagination } from "@/components/browse-filters";
+import { CategoryIcon, IconChevronRight, IconCube, IconSearch } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
 
@@ -114,100 +116,130 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
-        <nav aria-label="面包屑" className="text-xs text-slate-500">
-          <a href="/" className="hover:text-slate-900 hover:underline">首页</a>
+      <div className="space-y-4">
+        <nav aria-label="面包屑" className="flex flex-wrap items-center gap-1 text-xs text-[#8a9099]">
+          <a href="/" className="hover:text-brand">首页</a>
+          <IconChevronRight className="h-3 w-3" />
           {category.parent && (
             <>
-              <span className="mx-1.5">/</span>
-              <a href={`/categories/${category.parent.slug}/`} className="hover:text-slate-900 hover:underline">{category.parent.name}</a>
+              <a href={`/categories/${category.parent.slug}/`} className="hover:text-brand">{category.parent.name}</a>
+              <IconChevronRight className="h-3 w-3" />
             </>
           )}
-          <span className="mx-1.5">/</span>
-          <span className="text-slate-700">{category.name}</span>
+          <span className="text-[#3c4048]">{category.name}</span>
         </nav>
 
-        <div>
-          <h1 className="text-2xl font-semibold">{category.name}</h1>
-          <p className="mt-1 text-xs text-slate-500">
-            共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${parsed.page}/${totalPages} 页` : ""}
-            {category.parent ? "（当前分类）" : "（含下属子分类）"}
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+              <CategoryIcon slug={parsed.slugPath} className="h-6 w-6" />
+            </span>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-ink">{category.name}</h1>
+              <p className="mt-1 text-xs text-[#8a9099]">
+                {CATEGORY_TAGLINES[parsed.slugPath] ? `${CATEGORY_TAGLINES[parsed.slugPath]} · ` : ""}
+                共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${parsed.page}/${totalPages} 页` : ""}
+                {category.parent ? "" : "（含下属子分类）"}
+              </p>
+            </div>
+          </div>
+
+          <form action={`/categories/${parsed.slugPath}/`} method="get" className="w-full max-w-xs">
+            {format && <input type="hidden" name="format" value={format} />}
+            <div className="flex items-center gap-2 rounded-full bg-[#f3f4f6] px-3.5 py-2 transition focus-within:bg-white focus-within:ring-2 focus-within:ring-brand/40">
+              <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#8a9099]" />
+              <input
+                type="search"
+                name="q"
+                defaultValue={q}
+                placeholder={`在「${category.name}」内搜索…`}
+                className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-[#9ca3af]"
+              />
+              <button type="submit" className="shrink-0 text-xs font-medium text-brand hover:underline">搜索</button>
+            </div>
+          </form>
         </div>
 
+        {/* 横向分类胶囊流：父级展示子分类；子级展示「父类全部 + 同级切换」 */}
         {childNavs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2" aria-label="子分类导航">
-            <span className="mr-1 text-xs text-slate-500">子分类</span>
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1" aria-label="子分类导航">
+            <span className="mr-1 shrink-0 text-xs text-[#9ca3af]">子分类</span>
             {childNavs.map((c) => (
               <a
                 key={c.slug}
                 href={`/categories/${c.slug}/`}
-                className={`rounded-md border px-2.5 py-1 text-xs transition ${
+                title={c.name}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs transition ${
                   c.count > 0
-                    ? "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
-                    : "border-slate-100 bg-white text-slate-400"
+                    ? "bg-[#f3f4f6] text-[#3c4048] hover:bg-[#e7e9ed] hover:text-ink"
+                    : "bg-[#f7f8f9] text-[#a5abb5] hover:bg-[#eef0f3]"
                 }`}
               >
-                {c.name} <span className="text-slate-400">{c.count}</span>
+                <CategoryIcon slug={c.slug} className="h-3.5 w-3.5 opacity-70" />
+                <span>{shortCategoryName(c.slug, c.name)}</span>
+                <span className="text-[#9ca3af]">{c.count}</span>
               </a>
             ))}
           </div>
         )}
 
         {category.parent && siblingNodes.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1 text-xs">
             <a
               href={`/categories/${category.parent.slug}/`}
-              className="rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-200"
+              className="inline-flex shrink-0 items-center rounded-full bg-[#f3f4f6] px-3.5 py-1.5 font-medium text-[#3c4048] transition hover:bg-[#e7e9ed]"
             >
               {category.parent.name}（全部）
             </a>
-            {siblingNodes.map((sib) => (
-              <a
-                key={sib.slug}
-                href={`/categories/${sib.slug}/`}
-                className={`rounded-md border px-2.5 py-1 transition ${
-                  sib.slug === parsed.slugPath
-                    ? "border-slate-900 bg-slate-900 text-white"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"
-                }`}
-              >
-                {sib.name} <span className={sib.slug === parsed.slugPath ? "text-slate-300" : "text-slate-400"}>{sib.count}</span>
-              </a>
-            ))}
+            {siblingNodes.map((sib) => {
+              const active = sib.slug === parsed.slugPath;
+              return (
+                <a
+                  key={sib.slug}
+                  href={`/categories/${sib.slug}/`}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 transition ${
+                    active
+                      ? "bg-ink font-medium text-white"
+                      : "bg-[#f3f4f6] text-[#3c4048] hover:bg-[#e7e9ed]"
+                  }`}
+                >
+                  <span>{sib.name}</span>
+                  <span className={active ? "text-white/65" : "text-[#9ca3af]"}>{sib.count}</span>
+                </a>
+              );
+            })}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#fafbfc] px-4 py-3">
           <FormatPills
             options={formatCounts}
             activeFormat={format}
             makeHref={(f) => categoryBrowseHref(parsed.slugPath, { format: f, q })}
           />
           {hasActiveFilter && (
-            <a href={`/categories/${parsed.slugPath}/`} className="text-xs text-slate-500 hover:text-slate-900 hover:underline">清除筛选</a>
+            <a href={`/categories/${parsed.slugPath}/`} className="text-xs font-medium text-brand hover:underline">
+              清除筛选
+            </a>
           )}
         </div>
-
-        <form action={`/categories/${parsed.slugPath}/`} method="get" className="flex max-w-md gap-2">
-          {format && <input type="hidden" name="format" value={format} />}
-          <input
-            type="search"
-            name="q"
-            defaultValue={q}
-            placeholder={`在「${category.name}」内搜索型号或标准…`}
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-slate-500"
-          />
-          <button type="submit" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs hover:bg-slate-100">搜索</button>
-        </form>
       </div>
 
       {assets.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-          {hasActiveFilter ? "该分类下没有符合筛选条件的已上架资源，可尝试清除筛选。" : "该分类暂无已上架资源。"}
-        </p>
+        <div className="rounded-2xl border border-dashed border-[#dfe2e7] bg-[#fafbfc] p-12 text-center">
+          <IconCube className="mx-auto h-10 w-10 text-slate-300" />
+          <p className="mt-3 text-sm font-medium text-[#4b5563]">该分类暂无匹配模型</p>
+          <p className="mt-1 text-xs text-[#9ca3af]">
+            {hasActiveFilter ? "没有符合当前筛选条件的已上架资源，可尝试清除筛选。" : "该分类暂无已上架资源。"}
+          </p>
+          {hasActiveFilter && (
+            <a href={`/categories/${parsed.slugPath}/`} className="mt-4 inline-block rounded-full bg-brand px-5 py-2 text-xs font-medium text-white hover:bg-brand-hover">
+              清除筛选
+            </a>
+          )}
+        </div>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:gap-x-6 2xl:grid-cols-5">
           {assets.map((a) => (
             <AssetCard
               key={a.slug}
@@ -217,6 +249,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
               kind={a.kind}
               thumbUrl={firstPreviewImageUrl(previewById.get(a.id) ?? null)}
               formats={a.formats}
+              downloads={a.downloads}
             />
           ))}
         </div>

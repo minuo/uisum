@@ -1,16 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { IconDownload } from "@/components/icons";
 
 interface Props {
   assetId: number;
   variantName: string;
   format: string;
   sizeLabel: string;
+  primary?: boolean;
 }
 
 // 签名 URL 绝不落首屏 HTML：点击后调下载闸门 JSON API，再跳转短时签名 URL 触发浏览器下载。
-export function DownloadButton({ assetId, variantName, format, sizeLabel }: Props) {
+export function DownloadButton({ assetId, variantName, format, sizeLabel, primary = false }: Props) {
   const [state, setState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [note, setNote] = useState("");
 
@@ -41,18 +43,25 @@ export function DownloadButton({ assetId, variantName, format, sizeLabel }: Prop
   }
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <button
         type="button"
         onClick={handleClick}
         disabled={state === "loading"}
-        className="flex w-full items-center justify-between rounded border border-slate-200 px-3 py-2 text-left text-sm hover:border-slate-400 hover:bg-slate-50 disabled:opacity-60"
+        className={
+          primary
+            ? "flex w-full items-center justify-between rounded-xl bg-brand px-4 py-3 text-left text-white shadow-sm shadow-brand/25 transition hover:bg-brand-hover disabled:opacity-60"
+            : "flex w-full items-center justify-between rounded-xl border border-[#e8eaee] bg-white px-4 py-2.5 text-left text-[#3c4048] transition hover:border-brand/40 hover:bg-brand-soft/30 hover:text-brand disabled:opacity-60"
+        }
       >
-        <span className="font-medium uppercase">{state === "loading" ? "准备中…" : `下载 ${format}`}</span>
-        <span className="text-xs text-slate-500">{sizeLabel}</span>
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <IconDownload className="h-4 w-4" />
+          <span>{state === "loading" ? "准备中…" : `下载 ${format.toUpperCase()}`}</span>
+        </span>
+        <span className={`text-xs ${primary ? "text-white/85" : "text-[#8a9099]"}`}>{sizeLabel}</span>
       </button>
       {note && (
-        <p className={`text-xs ${state === "error" ? "text-red-600" : "text-slate-500"}`} role={state === "error" ? "alert" : "status"}>
+        <p className={`text-xs leading-relaxed ${state === "error" ? "text-red-600" : "text-[#6b7280]"}`} role={state === "error" ? "alert" : "status"}>
           {note}
         </p>
       )}
