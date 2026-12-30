@@ -1,0 +1,281 @@
+/**
+ * 标准件尺寸目录与参数化批量生成（纯函数模块，可直接被单测与 CLI 脚本复用）。
+ *
+ * 当前收录：HG/T 20592-2009 板式平焊法兰 PL-RF（欧洲 PN 体系，A 系列钢管外径）。
+ * 尺寸核准来源（同一标准库逐表核对，禁止与 GB/T 9124.1 或 EN 1092-1 混抄）：
+ * - 连接尺寸与法兰厚度 C、法兰内径 B1（A 列）：
+ *   - PN10：表 8.2.1-3《PN10 板式平焊钢制管法兰》（英科宇 HG20592-8-2-1-3）
+ *   - PN16：表 8.2.1-4《PN16 板式平焊钢制管法兰》（英科宇 HG20592-8-2-1-4）
+ * - RF 突面密封面外径 d 与高度 f1：表 3.2.5-1（HG20592-3-2-5-1），f1 全系列 = 2 mm；
+ *   注意 PN10 与 PN16 的 d 在 DN300 不同（PN10 d=370，PN16 d=378），DN200/250 分别为 268/320。
+ * - 厚度口径：PN 欧洲体系表列法兰厚度 C 已包含 RF 凸台高度 f1（成品总高 = C，外圈光身板厚 = C − f1；
+ *   仅 RJ 环连接面另加槽深）。已由 EN 1092-1 Type 01 PL DN50 PN16 标准理论重量 2.47 kg 反算验证（按 17+3 mm 得 2.469 kg）。
+ */
+import { MeshBuilder, circle, type V2 } from "./cad-kit";
+import type { DimensionSpec, MetaJson } from "./meta-schema";
+
+export interface FlangeCatalogRow {
+  dn: number;
+  /** 配管外径 A1（A 系列），mm */
+  pipeOD: number;
+  /** 法兰外径 D，mm */
+  D: number;
+  /** 螺栓孔中心圆直径 K，mm */
+  K: number;
+  /** 螺栓孔直径 L，mm */
+  L: number;
+  /** 螺栓孔数量 n */
+  n: number;
+  /** 螺栓规格 Th */
+  bolt: string;
+  /** 表列法兰总厚度 C（含 RF 凸台高 f1），mm */
+  C: number;
+  /** RF 突面外径 d，mm */
+  d: number;
+  /** RF 突面高度 f1，mm */
+  f1: number;
+  /** 法兰内径 B1（A 系列），mm */
+  B1: number;
+}
+
+export type FlangePressureId = "pn10" | "pn16";
+
+export interface FlangeFamily {
+  id: FlangePressureId;
+  standardCode: string;
+  flangeType: "PL";
+  facing: "RF";
+  pressureRating: "PN10" | "PN16";
+  pressureMpa: number;
+  series: "A";
+  tableRef: string;
+  rows: FlangeCatalogRow[];
+}
+
+function row(
+  dn: number,
+  pipeOD: number,
+  D: number,
+  K: number,
+  L: number,
+  n: number,
+  bolt: string,
+  C: number,
+  d: number,
+  B1: number,
+): FlangeCatalogRow {
+  return { dn, pipeOD, D, K, L, n, bolt, C, d, f1: 2, B1 };
+}
+
+/** HG/T 20592-2009 表 8.2.1-3 PN10 PL-RF A 系列（d 取自表 3.2.5-1 PN10 列，f1=2）。 */
+export const PL_PN10_ROWS: FlangeCatalogRow[] = [
+  row(10, 17.2, 90, 60, 14, 4, "M12", 14, 40, 18),
+  row(15, 21.3, 95, 65, 14, 4, "M12", 14, 45, 22.5),
+  row(20, 26.9, 105, 75, 14, 4, "M12", 16, 58, 27.5),
+  row(25, 33.7, 115, 85, 14, 4, "M12", 16, 68, 34.5),
+  row(32, 42.4, 140, 100, 18, 4, "M16", 18, 78, 43.5),
+  row(40, 48.3, 150, 110, 18, 4, "M16", 18, 88, 49.5),
+  row(50, 60.3, 165, 125, 18, 4, "M16", 19, 102, 61.5),
+  row(65, 76.1, 185, 145, 18, 8, "M16", 20, 122, 77.5),
+  row(80, 88.9, 200, 160, 18, 8, "M16", 20, 138, 90.5),
+  row(100, 114.3, 220, 180, 18, 8, "M16", 22, 158, 116),
+  row(125, 139.7, 250, 210, 18, 8, "M16", 22, 188, 143.5),
+  row(150, 168.3, 285, 240, 22, 8, "M20", 24, 212, 170.5),
+  row(200, 219.1, 340, 295, 22, 8, "M20", 24, 268, 221.5),
+  row(250, 273, 395, 350, 22, 12, "M20", 26, 320, 276.5),
+  row(300, 323.9, 445, 400, 22, 12, "M20", 26, 370, 328),
+];
+
+/** HG/T 20592-2009 表 8.2.1-4 PN16 PL-RF A 系列（d 取自表 3.2.5-1 PN16 列，f1=2）。 */
+export const PL_PN16_ROWS: FlangeCatalogRow[] = [
+  row(10, 17.2, 90, 60, 14, 4, "M12", 14, 40, 18),
+  row(15, 21.3, 95, 65, 14, 4, "M12", 14, 45, 22.5),
+  row(20, 26.9, 105, 75, 14, 4, "M12", 16, 58, 27.5),
+  row(25, 33.7, 115, 85, 14, 4, "M12", 16, 68, 34.5),
+  row(32, 42.4, 140, 100, 18, 4, "M16", 18, 78, 43.5),
+  row(40, 48.3, 150, 110, 18, 4, "M16", 18, 88, 49.5),
+  row(50, 60.3, 165, 125, 18, 4, "M16", 19, 102, 61.5),
+  row(65, 76.1, 185, 145, 18, 8, "M16", 20, 122, 77.5),
+  row(80, 88.9, 200, 160, 18, 8, "M16", 20, 138, 90.5),
+  row(100, 114.3, 220, 180, 18, 8, "M16", 22, 158, 116),
+  row(125, 139.7, 250, 210, 18, 8, "M16", 22, 188, 143.5),
+  row(150, 168.3, 285, 240, 22, 8, "M20", 24, 212, 170.5),
+  row(200, 219.1, 340, 295, 22, 12, "M20", 26, 268, 221.5),
+  row(250, 273, 405, 355, 26, 12, "M24", 29, 320, 276.5),
+  row(300, 323.9, 460, 410, 26, 12, "M24", 32, 378, 328),
+];
+
+export const FLANGE_FAMILIES: Record<FlangePressureId, FlangeFamily> = {
+  pn10: {
+    id: "pn10",
+    standardCode: "HG/T 20592-2009",
+    flangeType: "PL",
+    facing: "RF",
+    pressureRating: "PN10",
+    pressureMpa: 1.0,
+    series: "A",
+    tableRef: "HG/T 20592-2009 表 8.2.1-3（PL PN10）、表 3.2.5-1（RF 密封面 f1=2）",
+    rows: PL_PN10_ROWS,
+  },
+  pn16: {
+    id: "pn16",
+    standardCode: "HG/T 20592-2009",
+    flangeType: "PL",
+    facing: "RF",
+    pressureRating: "PN16",
+    pressureMpa: 1.6,
+    series: "A",
+    tableRef: "HG/T 20592-2009 表 8.2.1-4（PL PN16）、表 3.2.5-1（RF 密封面 f1=2）",
+    rows: PL_PN16_ROWS,
+  },
+};
+
+export function flangeSlug(family: FlangeFamily, row: FlangeCatalogRow): string {
+  return `dn${row.dn}-${family.id}-flange`;
+}
+
+/** 外圈光身板厚 = 表列总厚 C − 突面高度 f1（PN 体系 C 已含 f1）。 */
+export function flangePlateThickness(row: FlangeCatalogRow): number {
+  return row.C - row.f1;
+}
+
+/** 几何与工程不变量校验：返回错误列表（空数组表示通过）。 */
+export function validateFlangeRow(r: FlangeCatalogRow): string[] {
+  const errors: string[] = [];
+  const nums: Array<[string, number]> = [
+    ["dn", r.dn], ["pipeOD", r.pipeOD], ["D", r.D], ["K", r.K], ["L", r.L],
+    ["n", r.n], ["C", r.C], ["d", r.d], ["f1", r.f1], ["B1", r.B1],
+  ];
+  for (const [name, v] of nums) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${name} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (!/^M\d+$/.test(r.bolt)) errors.push(`螺栓规格 bolt 非法：${r.bolt}`);
+  if (r.n < 4 || r.n % 4 !== 0) errors.push(`螺栓孔数 n=${r.n} 应为 4 的倍数`);
+  if (r.f1 >= r.C) errors.push(`突面高度 f1=${r.f1} 必须小于法兰总厚 C=${r.C}`);
+  if (r.B1 <= r.pipeOD) errors.push(`法兰内径 B1=${r.B1} 必须大于配管外径 pipeOD=${r.pipeOD} 以便套入`);
+  if (r.d <= r.B1) errors.push(`突面外径 d=${r.d} 必须大于法兰内径 B1=${r.B1}`);
+  if ((r.K - r.L) / 2 <= r.d / 2) errors.push(`螺栓孔内缘 (K-L)/2=${(r.K - r.L) / 2} 侵入密封面半径 d/2=${r.d / 2}`);
+  if ((r.K - r.L) / 2 <= r.B1 / 2) errors.push(`螺栓孔内缘侵入内孔 B1`);
+  if ((r.K + r.L) / 2 >= r.D / 2) errors.push(`螺栓孔外缘 (K+L)/2=${(r.K + r.L) / 2} 超出法兰外圆半径 D/2=${r.D / 2}`);
+  if (r.d / 2 <= r.B1 / 2) errors.push(`突面环宽非正`);
+  return errors;
+}
+
+export interface FlangeBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+}
+
+/** 解析理论体积（mm³）：外圈光身环柱 (C−f1) + 突面环台 f1 − n 个穿透光身板的螺栓孔。 */
+export function flangeTheoreticalVolumeMm3(r: FlangeCatalogRow): number {
+  const body = ((r.D ** 2 - r.B1 ** 2) * flangePlateThickness(r)) * Math.PI / 4;
+  const boss = ((r.d ** 2 - r.B1 ** 2) * r.f1) * Math.PI / 4;
+  const holes = r.n * (Math.PI / 4) * r.L ** 2 * flangePlateThickness(r);
+  return body + boss - holes;
+}
+
+/** 参数化构建 PL-RF 法兰水密网格：总高为 C，盘厚 C−f1，跨中对称布置螺栓孔。 */
+export function buildPlFlangeMesh(r: FlangeCatalogRow): FlangeBuildResult {
+  const errors = validateFlangeRow(r);
+  if (errors.length > 0) throw new Error(`法兰尺寸表校验失败（DN${r.dn}）：${errors.join("；")}`);
+  const plateC = flangePlateThickness(r);
+  const bolt2ds: V2[][] = [];
+  for (let j = 0; j < r.n; j++) {
+    const phase = Math.PI / r.n + (2 * Math.PI * j) / r.n;
+    bolt2ds.push(circle((r.K / 2) * Math.cos(phase), (r.K / 2) * Math.sin(phase), r.L / 2, 60));
+  }
+  const mesh = new MeshBuilder();
+  mesh.addSteppedRing(r.D / 2, r.B1 / 2, r.d / 2, bolt2ds, plateC, r.C, 360, 360);
+  const inspected = mesh.inspect();
+  return {
+    mesh,
+    info: inspected,
+    theoreticalVolumeMm3: flangeTheoreticalVolumeMm3(r),
+    massKg: (inspected.volumeMm3 / 1000) * 7.85 / 1000, // 20# 碳钢参考密度 7.85 g/cm³
+  };
+}
+
+/** 生成符合 meta.schema.json 的完整元数据（含结构化 specs 与派生尺寸符号表）。 */
+export function buildPlFlangeMeta(
+  family: FlangeFamily,
+  r: FlangeCatalogRow,
+  built: Pick<FlangeBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const plateC = flangePlateThickness(r);
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "DN", label: "公称尺寸", value: `DN${r.dn}`, unit: "" },
+    { symbol: "A1", label: "配管外径（A 系列）", value: r.pipeOD, unit: "mm" },
+    { symbol: "D", label: "法兰外径", value: r.D, unit: "mm" },
+    { symbol: "K", label: "螺栓孔中心圆直径", value: r.K, unit: "mm" },
+    { symbol: "L", label: "螺栓孔直径", value: r.L, unit: "mm" },
+    { symbol: "n", label: "螺栓孔数量", value: r.n, unit: "个" },
+    { symbol: "Th", label: "连接螺栓规格", value: r.bolt, unit: "" },
+    { symbol: "C", label: "法兰总厚度（含突面）", value: r.C, unit: "mm" },
+    { symbol: "C_body", label: "外圈光身板厚（C−f1）", value: plateC, unit: "mm" },
+    { symbol: "d", label: "RF 突面外径", value: r.d, unit: "mm" },
+    { symbol: "f1", label: "RF 突面高度", value: r.f1, unit: "mm" },
+    { symbol: "B1", label: "法兰内径（A 系列）", value: r.B1, unit: "mm" },
+  ];
+
+  return {
+    schema_version: 1,
+    title: `DN${r.dn} ${family.pressureRating} 板式平焊法兰 PL-RF（HG/T 20592 A 系列）3D 模型`,
+    summary:
+      `按 HG/T 20592-2009 ${family.pressureRating} 板式平焊（PL）突面（RF）法兰 A 系列尺寸精确建模：法兰外径 D=${r.D} mm，` +
+      `螺栓孔中心圆 K=${r.K} mm，${r.n}-φ${r.L} mm 螺栓通孔（配 ${r.bolt}，跨中对称布置），表列法兰总厚 C=${r.C} mm` +
+      `（PN 体系表列 C 已含 RF 凸台高 f1=${r.f1} mm，外圈光身板厚 ${plateC} mm），RF 突面密封面外径 d=${r.d} mm，` +
+      `法兰内径 B1=${r.B1} mm（配 φ${r.pipeOD} mm A 系列钢管）。` +
+      `成品总高 ${r.C} mm，网格体积 ${volCm3.toFixed(2)} cm³，按 20# 钢密度 7.85 g/cm³ 计参考净重约 ${built.massKg.toFixed(2)} kg` +
+      `（未扣坡口与倒角，密封水线以平面简化）。解析网格逐边配对水密，适用于装配校核、空间占位与管道 CAD 设计参考。`,
+    kind: "3d",
+    specs: {
+      standard_code: family.standardCode,
+      part_type: "板式平焊法兰 PL-RF",
+      series: "A 系列",
+      nominal_size: `DN${r.dn}`,
+      pressure_rating: family.pressureRating,
+      material: "20# 钢（参考）",
+      dimensions,
+      notes:
+        `厚度口径：表列法兰总厚 C=${r.C} mm 已含 RF 凸台高度 f1=${r.f1} mm，外圈光身板厚为 C−f1=${plateC} mm，成品总高即 ${r.C} mm。` +
+        `本模型为 A 系列（配英制管外径 φ${r.pipeOD} mm），与 B 系列（公制管内径）法兰内径不同不可混用；` +
+        `法兰型式 PL 板式平焊、密封面 RF 突面，螺栓孔跨中对称；未建焊接坡口（50°）与内外圆机加工倒角。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，几何尺寸取自 ${family.tableRef}（DN${r.dn} A 系列：D=${r.D}, K=${r.K}, L=${r.L}, n=${r.n}, C=${r.C}, d=${r.d}, f1=${r.f1}, B1=${r.B1}）`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自行业标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/flanges"],
+      tags: ["法兰", "平板法兰", "平焊法兰", "板式平焊法兰", `DN${r.dn}`, family.pressureRating, "PL-RF", "HG/T20592", "管件", "A系列"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}

@@ -20,6 +20,7 @@ import { redis } from "../lib/rate-limit";
 import { commitAssetEvent, OUTBOX_EVENT } from "../lib/outbox";
 import { handleSyncCache, compensatePendingOutbox } from "../worker/sync-cache-job";
 import { getP0Queue, JOBS } from "../worker/queues";
+import { FLANGE_FAMILIES, flangeSlug } from "../lib/standard-catalog";
 
 const BASE = (process.env.VERIFY_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const PUBLIC_BASE = env.PUBLIC_BASE_URL.replace(/\/$/, "");
@@ -382,12 +383,15 @@ async function main() {
     });
     const searchByToken = await (await fetchRaw(`/api/search/?q=${runToken}`)).json() as { total: number; items: Array<{ slug: string }> };
     assertEqual(searchByToken.total, 1, `公开搜索唯一编号 ${runToken} 精确命中 1 条`);
-    const searchCn = await (await fetchRaw(`/api/search/?q=${encodeURIComponent("法兰")}`)).json() as { items: Array<{ slug: string }> };
+    const searchCn = await (await fetchRaw(`/api/search/?q=${encodeURIComponent("法兰")}&take=60`)).json() as { items: Array<{ slug: string }> };
     assert(searchCn.items.some((i) => i.slug === slug), "中文关键词「法兰」能检索到测试资源");
     const searchModel = await (await fetchRaw(`/api/search/?q=dn65`)).json() as { items: Array<{ slug: string }> };
     assert(searchModel.items.some((i) => i.slug === slug), "英文/型号 token「dn65」（小写）命中大写 DN65");
     const apiSearch = async (query: string) =>
       (await (await fetchRaw(`/api/search/?q=${encodeURIComponent(query)}&take=60`)).json()) as { total: number; items: Array<{ slug: string }> };
+    const takeFive = (await (await fetchRaw(`/api/search/?q=${encodeURIComponent("法兰")}&take=5`)).json()) as { total: number; items: Array<{ slug: string }> };
+    assertEqual(takeFive.items.length, 5, "/api/search/ 支持 take 参数分页截断");
+    assert(takeFive.total > takeFive.items.length && takeFive.total >= 30, "/api/search/ 的 total 返回真实命中总数而非当前页条数");
     const singleDn = await apiSearch("DN65");
     const multiA = await apiSearch("DN65 法兰");
     const multiB = await apiSearch("法兰 DN65");
@@ -400,6 +404,29 @@ async function main() {
     assert(dn65Pn10.items.some((i) => i.slug === "dn65-pn10-flange") && !dn65Pn10.items.some((i) => i.slug === "dn65-ball-valve-pn16"), "「DN65 PN10」命中 PN10 法兰且不混入 PN16 球阀");
     const stdSearch = await apiSearch("HG/T 20592");
     assert(stdSearch.items.some((i) => i.slug === "dn65-pn10-flange"), "带斜杠标准号分词「HG/T 20592」正常命中标准法兰");
+
+    // R1-C：尺寸目录批量生产成果（PN10 15 档 + PN16 15 档，表列 C 含 f1，bbox 总高等于 C）
+    for (const family of [FLANGE_FAMILIES.pn16, FLANGE_FAMILIES.pn10]) {
+      const slugs = family.rows.map((r) => flangeSlug(family, r));
+      const rowsDb = await prisma.asset.findMany({ where: { slug: { in: slugs }, status: "published" }, select: { slug: true, meta: true } });
+      const mismatch: string[] = [];
+      const bySlug = new Map(rowsDb.map((r) => [r.slug, r.meta as { geometry?: { bbox?: number[] }; specs?: { nominal_size?: string; dimensions?: Array<{ symbol: string; value: number | string }> } }]));
+      for (const r of family.rows) {
+        const s = flangeSlug(family, r);
+        const m = bySlug.get(s);
+        if (!m) { mismatch.push(`${s}:未上架`); continue; }
+        const cSpec = m.specs?.dimensions?.find((d) => d.symbol === "C")?.value;
+        const dSpec = m.specs?.dimensions?.find((d) => d.symbol === "d")?.value;
+        if (m.geometry?.bbox?.[2] !== r.C || m.specs?.nominal_size !== `DN${r.dn}` || Number(cSpec) !== r.C || Number(dSpec) !== r.d) {
+          mismatch.push(`${s}:bbox=${m.geometry?.bbox?.join("x")},C=${cSpec},d=${dSpec}`);
+        }
+      }
+      assertEqual(mismatch.length, 0, `${family.pressureRating} 15 档全部 published 且几何总高=bbox[2]=表列 C、规格 C/d 与目录一致${mismatch.length ? "（异常：" + mismatch.join("; ") + "）" : ""}`);
+    }
+    const pn250Search = await apiSearch("DN250 PN16 法兰");
+    assert(pn250Search.items.some((i) => i.slug === "dn250-pn16-flange") && !pn250Search.items.some((i) => i.slug === "dn250-pn10-flange"), "多词「DN250 PN16 法兰」命中 PN16 DN250 法兰且不混入 PN10 同径法兰");
+    const pn300Search = await apiSearch("法兰 PN10 DN300");
+    assert(pn300Search.items.some((i) => i.slug === "dn300-pn10-flange") && !pn300Search.items.some((i) => i.slug === "dn300-pn16-flange"), "多词乱序「法兰 PN10 DN300」命中 PN10 DN300 法兰且不混入 PN16 同径法兰");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -769,6 +796,12 @@ async function main() {
     assertEqual(pageOne.status, 308, "分页第 1 页 /page/1/ 308 规范化到基础分类页");
     assertEqual(pageOne.headers.get("location"), "/categories/mechanical/flanges/", "/page/1/ 跳转目标为带尾斜杠基础分类页");
     assertEqual((await fetchRaw("/categories/mechanical/flanges/page/99999/")).status, 404, "超出范围的分页页码返回 404（防软 404）");
+    const flangeTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/flanges" } } } } });
+    assert(flangeTotal >= 30, `法兰分类已上架供给达到目录规模（当前 ${flangeTotal} 个 ≥ 30）`);
+    const flangePage2 = await fetchRaw("/categories/mechanical/flanges/page/2/");
+    const flangePage2Html = await flangePage2.text();
+    assert(flangePage2.status === 200 && flangePage2Html.includes("/assets/") && flangePage2Html.includes("page/2"), "法兰超过 24 个单页容量后 /page/2/ 返回 200 并展示分页导航");
+    assertEqual((await fetchRaw(`/categories/mechanical/flanges/page/${Math.ceil(flangeTotal / 24) + 1}/`)).status, 404, "按当前真实法兰总数计算的超页页码返回 404");
     const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
@@ -1014,7 +1047,12 @@ async function main() {
     assert(fmtSearchHtml.includes('content="noindex, follow"') && fmtSearchHtml.includes("/assets/dn65-pn10-flange/"), "/formats/stl/?q=DN65 走相关性检索命中法兰且保持 noindex");
 
     const detailRelatedHtml = await (await fetchRaw("/assets/dn65-pn10-flange/")).text();
-    assert(detailRelatedHtml.includes('data-testid="engineering-specs"') && detailRelatedHtml.includes("145 mm") && detailRelatedHtml.includes("HG/T 20592-2009"), "存量回填资源（DN65 PN10 法兰）详情页展示工程规格与尺寸数值");
+    assert(detailRelatedHtml.includes('data-testid="engineering-specs"') && detailRelatedHtml.includes("145 mm") && detailRelatedHtml.includes("HG/T 20592-2009"), "存量重建资源（DN65 PN10 法兰）详情页展示工程规格与尺寸数值");
+    const pn16Dn65Html = (await (await fetchRaw("/assets/dn65-pn16-flange/")).text()).replace(/<!-- -->/g, "");
+    assert(pn16Dn65Html.includes('data-testid="engineering-specs"') && pn16Dn65Html.includes("185 mm") && pn16Dn65Html.includes("18 mm"), "目录新建 PN16 DN65 法兰详情页展示工程规格与光身板厚 18 mm（总厚 C=20）");
+    const pn10Dn300Html = await (await fetchRaw("/assets/dn300-pn10-flange/")).text();
+    const pn16Dn300Html = await (await fetchRaw("/assets/dn300-pn16-flange/")).text();
+    assert(pn10Dn300Html.includes("370 mm") && pn16Dn300Html.includes("378 mm"), "DN300 PN10 与 PN16 突面外径差异（d=370 vs 378 mm）在详情页规格表准确区分");
     const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
     assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();

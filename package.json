@@ -18,7 +18,8 @@
     "preprocess": "tsx src/scripts/preprocess.ts",
     "seed:flange": "tsx src/scripts/seed-flange-dn65.ts",
     "verify:p0": "tsx src/scripts/verify-p0.ts",
-    "seed:parts": "tsx src/scripts/seed-standard-parts.ts"
+    "seed:parts": "tsx src/scripts/seed-standard-parts.ts",
+    "catalog:build": "tsx src/scripts/generate-catalog.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

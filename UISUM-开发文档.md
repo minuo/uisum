@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.15（2026-12-31）
+- 版本：v1.16（2026-12-31）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -90,8 +90,10 @@ pnpm db:seed                 # 基于 Prisma 幂等同步分类种子 db/seed-ca
 pnpm preprocess <dir>        # 本地预校验 meta.json 并打 bundle.zip
 pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅产素材，上架走后台）
 pnpm tsx src/scripts/build-dn65-ball-valve.ts  # 生成 DN65 PN16 球阀 STL+OBJ 素材与 4 张 800×800 预览（随后 pnpm preprocess .data/seed/dn65-ball-valve-pn16 打包，仅产素材、不自动入库）
-pnpm seed:parts              # 批量建模 19 个标准件并走真实上传→Worker 校验→发布→Outbox 流程上架（幂等，已上架跳过，草稿可断点续传）
-pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：245 项断言（自动干净退出），自动清理临时测试资源、分类、工单与临时 Redis 计数
+pnpm seed:parts              # 早期批量标准件脚本（螺母/弯头可用；其 PN10 法兰段为旧 C+f1 口径，法兰请勿再用它覆盖，统一用 catalog:build）
+pnpm catalog:build -- --family pl-pn16            # v1.16 尺寸目录批量生成器：从已核准尺寸表生成并走真实链路上架（已上架跳过）
+pnpm catalog:build -- --family pl-pn10 --rebuild  # 存量同 slug 法兰走「下架→换包→Worker 校验→发布→Outbox」重建（ID/slug 不变）；支持 --dn 15,65 与 --dry-run
+pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：256 项断言（自动干净退出），自动清理临时测试资源、分类、工单与临时 Redis 计数
 rm -rf .next && pnpm build  # 本机 WorkBuddy 沙箱构建：新版安全删除垫片拦截 next build 内部递归 rm 报 EISDIR，需先 shell 清空 .next 再构建
 ```
 
@@ -156,7 +158,7 @@ rm -rf .next && pnpm build  # 本机 WorkBuddy 沙箱构建：新版安全删除
 
 - `pg_trgm`：中文 **≥3 字**子串与型号（如「六角法兰」「DN65」）走 GIN；2 字中文词（如「法兰」）构不出 3-gram，`ILIKE` 退化为顺序扫描（验证期几千条仍毫秒级，不装 zhparser）。
 - `to_tsvector('simple', ...)`：把中英混排里的英文/型号（`STEP`、`PL-RF`）拆成独立 token，**不对中文分词**。SQL 中 `'simple'` 必须写成内联常量（Prisma `$queryRaw` 绑定参数会被推断为 `text` 导致 `to_tsvector(text, text) 42883` 错误）。
-- **公网搜索实现（`src/lib/search.ts` + `GET /api/search/`）**：仅查 `status='published'`；**多关键词 AND（v1.14 起）**：纯函数 `src/lib/search-tokens.ts` 的 `tokenizeSearchQuery` 按半/全角空白、中英文逗号、分号、顿号切词（保留 `HG/T`、`PL-RF` 内部符号；去重、单词截断 40 字、最多 8 词），**每个词都必须**在 `title`/`summary`/`slug`/`tags` 任一字段 ILIKE 子串命中（`%`、`_`、`\` 经 `escapeLikePattern` 转义并配 `ESCAPE '\'`，全部参数化绑定防注入），词序无关且不同词可分布在不同字段（旧版整串单次 ILIKE 导致 `DN65 法兰` 为 0）；排序权重为逐词 `title` ILIKE 100 + `slug` 40 + `summary` 20 + tags 精确 60 累加 + `similarity(title,q)*50` + simple tsvector 命中（30）；接口支持 `q`（≤100 字）与 `format`（`^[a-z0-9]{1,12}$`），公开 API 返回契约不变。
+- **公网搜索实现（`src/lib/search.ts` + `GET /api/search/`）**：仅查 `status='published'`；**多关键词 AND（v1.14 起）**：纯函数 `src/lib/search-tokens.ts` 的 `tokenizeSearchQuery` 按半/全角空白、中英文逗号、分号、顿号切词（保留 `HG/T`、`PL-RF` 内部符号；去重、单词截断 40 字、最多 8 词），**每个词都必须**在 `title`/`summary`/`slug`/`tags` 任一字段 ILIKE 子串命中（`%`、`_`、`\` 经 `escapeLikePattern` 转义并配 `ESCAPE '\'`，全部参数化绑定防注入），词序无关且不同词可分布在不同字段（旧版整串单次 ILIKE 导致 `DN65 法兰` 为 0）；排序权重为逐词 `title` ILIKE 100 + `slug` 40 + `summary` 20 + tags 精确 60 累加 + `similarity(title,q)*50` + simple tsvector 命中（30）；接口支持 `q`（≤100 字）、`format`（`^[a-z0-9]{1,12}$`，小写归一）与 `take`（默认 24，夹取 1–60；v1.16 修复此前硬编码 `take=24` 忽略参数且 `total=items.length` 截断的问题，现经 `queryPublicAssets` 返回真实总命中数 `total`）。
 - **前台浏览/分页内部查询（`queryPublicAssets`）**：在 `searchPublishedAssets` 之上统一支持 `q`、`format`、`categorySlug`（`c.slug = X OR c.slug LIKE 'X/%'` 子树聚合）、`sort`（`relevance/newest/title`）与 `take/skip` 分页，通过窗口函数 `COUNT(*) OVER()` 一次返回真实 `total`（越界空页补一次精确 count），并批量补全每个资源的 `formats` 列表与 `downloads`（`downloadLog.groupBy` 累计次数，无 N+1）供卡片徽标与下载指标展示；公开 API 经 `searchPublishedAssets` 剥离这两个内部字段、契约不变。首页 `/`、分类页 `/categories/`、格式页 `/formats/` 共用此函数；首页 `?page=N` 属于筛选参数，`noindex, follow` 且 canonical 回 `/`。
 
 ### 4.3 P2 积分扣减事务骨架（预留）
@@ -195,7 +197,7 @@ COMMIT;
    - **展示位与配置分离**：详情页侧栏「相关工具与配件」展示哪些渠道由环境变量 `AFFILIATE_CHANNELS` 声明（格式 `id:标题:描述;id2:标题2:描述2`，`src/lib/affiliate.ts` 解析），链接写 `/go/<id>/` 并带 `rel="sponsored nofollow" target="_blank"`；真实目标 URL 模板与 `partner_tag` 只存 Redis KV。本地预置演示渠道：`AFFILIATE_CHANNELS` 含 `demo-hardware`，Redis 已写入 `go:channel:demo-hardware` → `https://example.com/hardware?ref={tag}`（若本地 Redis 以 `--save ""` 重启数据清空，可执行 `redis-cli SET go:channel:demo-hardware '{"target_url_template":"https://example.com/hardware?ref={tag}","partner_tag":"uisum-demo"}'` 恢复）。详情页「原始出处」链接用 `rel="nofollow noopener"`（非广告不标 sponsored）。
 3. **身份只读** `GET /api/subject/`：返回当前 `subject_id` 等（用于排查）。
 4. 文件服务（本地驱动）：`GET /api/blobs/private/?key=...&exp=...&sig=...`（验签 + 时效，无签名 403；可选 `filename` 参数见上）；公开预览 `GET /preview/...`（对应存储 key，响应可被浏览器与搜索引擎直接读取）。
-5. **公开搜索** `GET /api/search/?q=<关键词>&format=<可选格式>`：无需登录，仅返回 `published` 资源摘要 `{q, format, total, items:[{slug,title,summary,kind,url,published_at}]}`（`url` 形如 `/assets/<slug>/`），下架立即不再出现。
+5. **公开搜索** `GET /api/search/?q=<关键词>&format=<可选格式>&take=<1..60>`：无需登录，仅返回 `published` 资源摘要 `{q, format, total, items:[{slug,title,summary,kind,url,published_at}]}`（`url` 形如 `/assets/<slug>/`，`total` 为全部命中总数而非本页条数，`take` 默认 24、上限 60），下架立即不再出现。
 6. **公开侵权投诉** `POST /api/takedown/`（无需登录）：body `{target_url, complainant_name(2–80), complainant_email, reason_code, description(20–2000), evidence_url?(http/https), website?}`。防刷：蜜罐字段 `website` 非空时静默返回 `{received:true, ticket_id:0}` 不入库；Redis 限流**每 IP 每小时 5 次**（第 6 次 429 `RATE_LIMITED` 带 `Retry-After`，Redis 故障 503 `RATE_LIMIT_UNAVAILABLE`）。服务端从 `target_url`（完整 URL、`/assets/<slug>/` 或纯 slug）提取 slug 关联库内 `asset_id`，对外统一只回执 `{received:true, ticket_id}` 不泄露内部状态。
 7. **页面级 301 迁移映射（`url_redirects`）**：与 `/go/:id/`（联盟推广 302、走 Redis KV）严格分工——`url_redirects` 只登记**站内旧 URL 迁移 301**（slug 变更、子域路径迁移）。`POST /api/admin/redirects/` 自动规范化页面路径尾斜杠（除 `/` 与带扩展名路径），禁止 `/api/`、`..`、通配、查询参数与自循环（`from===to` 返回 400/409），支持 `GET` 查询最近 200 条。**消费位置**：Edge middleware 不直连 PostgreSQL（避免 Prisma TCP 进 Edge runtime）；精确路由未命中的非 `/api/`、`/_next/` 请求落入 catch-all 路由 `src/app/[...slug]/route.ts`，查 `url_redirects` 命中即返回 **301**（`Location` 为目标路径，`Cache-Control: public, max-age=3600`），未命中返回简洁 HTML **404**（`noindex`）。生产上 CDN/Nginx 时也可导出本表配置到边缘。
 
@@ -265,7 +267,7 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - **验证 ④（301 / `/go/` / robots / 分类分页）**：301 登记尾斜杠规范化、自循环 400、旧路径访问返回 **301** 与正确 `Location`、GET 列表可查；`/go/` 正常 302 替换 `{tag}` 与 no-store、`javascript:` 目标返回 502、未知渠道 404；详情页含 `/go/` 链接且 `rel="sponsored nofollow"`；robots.txt 禁抓 `/api/`、`/go/`、`/admin/` 但**允许抓 `/preview/`**；父级分类页聚合子级资源且进 sitemap、`/page/1/` **308** 回基础页、越界页码 404、分类筛选参数 `noindex` canonical 回基础页。
    - **验证 ⑤（安全头 / 合规四页 / 下载幂等并发 / 投诉下架闭环）**：全站带 `X-Content-Type-Options: nosniff`；首页页脚含四个合规页真实链接且无「待上线前补齐」占位文案；`/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 均 200 + self canonical + index 且收录进 `sitemap-static.xml`（`sitemap.xml` 索引含 `sitemap-static.xml`）；详情页含带预填 `?target=` 的投诉链接与 `data-ad-slot="detail-sidebar"` 广告占位；非法 `Idempotency-Key` 返回 400，**8 个并发（本地 PGlite `maxConnections=50`、Prisma `connection_limit=5`，测试用 `Promise.allSettled` 等全部请求落地再清理）同幂等键请求全部 200、返回同一 `grant_token` 且 DB 仅 1 条凭证**；未鉴权访问后台投诉接口被拒；说明不足 20 字 400；蜜罐命中不入库；正式提单关联 `asset_id` → 后台「下架并结案」使资源立即 `unpublished`、工单 `actioned`、下载闸门 409 → 随机独立测试 IP 连发 6 次投诉验证前 5 次受理、第 6 次 429。
    - **验证 ⑥（前台筛选浏览、相关资源、联盟 Redis 计数与数据看板）**：首页含分类导览与格式胶囊、`/?format=stl` noindex + canonical `/`、无结果关键词空态；分类页 `?format=stl` 与 `?format=dxf` 按 Prisma 真实 count 过滤且 `noindex` + canonical 回基础分类页；父级子分类导航与二级面包屑/同级胶囊齐全；`/formats/stl/` 卡片与格式互切、`?q=DN65` 检索命中；详情「相关资源」不含自身链接且仍无 `3DModel`；临时渠道 `verify-stats` 2 次 `/go/` 跳转后 Redis 总键与当日 hash 精确为 2；`/api/admin/stats/` 未鉴权 401、鉴权后 200 且 14 天序列/下载统计/探针渠道/格式分布完整（脚本结束时连同 `verify-ok` 的临时点击计数一并 `DEL`/`HDEL` 清理，只保留 `demo-hardware`）。
-   - **最近实测**：2026-12-31 v1.15 本地实跑 **245 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**40 个单测**）通过。`verify:p0` 新增 23 项断言覆盖资源列表分页切片无交集、`total`/`status_counts` 与 DB 一致、`#ID` 搜索、状态+关键词组合、父分类子树筛选、`mech` 前缀不误伤、`issue=1` 与 `issue_count` 同口径、越界页码自动收敛。Playwright 实测：后台资源列表状态 Tab 8 个、默认每页 20 分页（22 条拆第 1 页 20 + 第 2 页 2）、切每页 50 回到 1 页、分类筛选 chips 显中文「阀门与阀件」、预置「已上架 + DN65」旧筛选后从分类管理二级分类点「资源」跳转旧筛选完全清空、点二级分类右侧纯编辑面板+父级面包屑+0 新建表单、新建/编辑互斥、一级「+ 子类」父级锁定为 `机械零件（mechanical）`、创建临时二级分类成功自动进编辑态并在 UI 两步删除（0 残留）、「更多 ▾」菜单展开与点外部关闭全部正常，全程 **0 JS 报错**；测试后已上架 22、分类 9、#76 球阀保持 `published`。
+   - **最近实测**：2026-12-31 v1.16 本地实跑 **256 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**45 个单测**）通过。`verify:p0` 新增 11 项 R1-C 断言覆盖 PN10/PN16 各 15 档真实上架与几何 `bbox[2]=C` 及规格 C/d 一致性、跨压力等级多词搜索区分、法兰分页第 2 页与动态超页 404、DN300 PN10/PN16 `d` 差异规格展示，以及 `/api/search/` `take` 与真实 `total`；另有 Playwright 实测前台分页（第 1 页 24 个、第 2 页 6 个）、PN16 DN250 详情 6 卡+12 行尺寸表、WebP 预览图全加载、多词搜索仅命中目标、桌面与移动端 390px 无横向溢出、0 JS 报错。此前 v1.15 为 245 项断言、40 单测。`verify:p0` 新增 23 项断言覆盖资源列表分页切片无交集、`total`/`status_counts` 与 DB 一致、`#ID` 搜索、状态+关键词组合、父分类子树筛选、`mech` 前缀不误伤、`issue=1` 与 `issue_count` 同口径、越界页码自动收敛。Playwright 实测：后台资源列表状态 Tab 8 个、默认每页 20 分页（22 条拆第 1 页 20 + 第 2 页 2）、切每页 50 回到 1 页、分类筛选 chips 显中文「阀门与阀件」、预置「已上架 + DN65」旧筛选后从分类管理二级分类点「资源」跳转旧筛选完全清空、点二级分类右侧纯编辑面板+父级面包屑+0 新建表单、新建/编辑互斥、一级「+ 子类」父级锁定为 `机械零件（mechanical）`、创建临时二级分类成功自动进编辑态并在 UI 两步删除（0 残留）、「更多 ▾」菜单展开与点外部关闭全部正常，全程 **0 JS 报错**；测试后已上架 22、分类 9、#76 球阀保持 `published`。
 
 ---
 
@@ -368,15 +370,16 @@ bundle.zip（解压后的目录结构）
 
 ## 9. 当前测试数据集与法兰标准尺寸记录
 
-本地数据库当前共 **21 个已上架资源**（20 个真实参数化标准件 + 1 个早期占位演示），素材与 `bundle.zip` 保留在 `.data/` 下：
+本地数据库当前共 **41 个已上架资源**（40 个真实参数化标准件 + 1 个早期占位演示；分类 9 个），素材与 `bundle.zip` 保留在 `.data/` 下（目录批量生产产物在 `.data/catalog/<slug>/`）：
 
 | ID | slug | 说明 |
 |---|---|---|
-| 1 | `hex-flange-bearing` | 早期占位演示：60×60×20 mm 简化长方体 STL + 示意线框 WebP（可用于对照测试） |
-| 34 | `dn65-pn10-flange` | **真实 DN65 PN10 平板 RF 法兰**：精确参数化解析网格，水密流形自检通过，真实 3D 渲染预览 |
-| 41–50 | `dn15-pn10-flange` … `dn150-pn10-flange`（除已有 DN65 外共 **10 个**：DN15/20/25/32/40/50/80/100/125/150） | **HG/T 20592-2009 PN10 PL-RF A 系列**平板法兰（尺寸表已多源交叉核对，如 DN50 C=19、DN100 C=22），分类 `mechanical/flanges` |
+| 1 | `hex-flange-bearing` | 早期占位演示：60×60×20 mm 简化件 STL + 示意 WebP（保留作无 `specs` 几何降级对照测试，后续用真实标准轴承替换） |
+| 34、41–50、125–128 | `dn10-pn10-flange` … `dn300-pn10-flange`（**15 个**：DN10–DN300 全 15 档） | **HG/T 20592-2009 PN10 PL-RF A 系列**板式平焊法兰（v1.16 经目录生成器重建/补齐，总高=C 含 f1=2 凸台，全部带 12 项工程规格），分类 `mechanical/flanges` |
+| 110–124 | `dn10-pn16-flange` … `dn300-pn16-flange`（**15 个**：DN10–DN300 全 15 档） | **HG/T 20592-2009 PN16 PL-RF A 系列**板式平焊法兰（v1.16 新建上架，全部带 12 项工程规格），分类 `mechanical/flanges`（法兰分类合计 **30 个**） |
 | 51–55 | `gb6170-m8-hex-nut` … `gb6170-m20-hex-nut`（**5 个**：M8/M10/M12/M16/M20） | **GB/T 6170-2015 1 型六角螺母**（对边 s=13/16/18/24/30、厚 m=6.8/8.4/10.8/14.8/18.0；内螺纹按小径 `D1=d-1.08253·P` 光孔简化建模），分类 `mechanical/fasteners` |
 | 56–59 | `dn50-lr90-elbow` … `dn100-lr90-elbow`（**4 个**：DN50/65/80/100） | **GB/T 12459 90° 长半径对焊弯头**（Ⅰ系列外径 60.3/76.1/88.9/114.3，中心至端面 A=弯曲半径 R=76/95/114/152；壁厚 t=3.2/3.2/3.2/3.6 mm 为显式建模参数并已写入 summary），分类 `mechanical/fittings` |
+| 76 | `dn65-ball-valve-pn16` | DN65 PN16 多部件法兰球阀（STL + OBJ 双格式，含 `specs`），分类 `mechanical/valves` |
 
 ### 9.1 DN65 PN10 平板 RF 法兰几何参数
 
@@ -390,23 +393,28 @@ bundle.zip（解压后的目录结构）
 | 法兰外径 D | 185 mm | 外圆 |
 | 螺栓孔中心圆 K | 145 mm | — |
 | 螺栓孔 L 与数量 n | 18 mm（8 个，M16） | 跨中对称布置（相位 22.5° 起每 45° 一孔） |
-| 法兰盘厚度 C | 20 mm | 不含 RF 凸台 |
+| 法兰总厚度 C（表列口径） | 20 mm | **PN 体系表列 C 已含 RF 凸台高 f1**，成品总高 = C = 20 mm |
+| 外圈光身板厚 C−f1 | 18 mm | 外圆环带厚度（不含凸台） |
 | 密封面外径 d | 122 mm | RF 突面外径 |
-| 密封面高度 f1 | 3 mm | 凸台高，总高 H = C + f1 = 23 mm |
-| 法兰内径 B1 | 77.5 mm | A 系列通孔 |
-| 实测网格指标 | 面数 **6,272**；包围盒 **185 × 185 × 23 mm**；STL **313,684 字节** | 水密流形（异常无向边 0） |
-| 体积与理论质量 | 体积 423.51 cm³，20# 钢（7.85 g/cm³）净重约 **3.33 kg** | 未计坡口角与倒角 |
-| 文件 SHA-256 | `61a1e4b700ada98e0ff8403cf215107c43fc889c6aa8f7203a01058cc8563097` | 端到端下载比对一致 |
+| 密封面高度 f1 | 2 mm | HG/T 20592 全系列 f1=2（凸台建模高度为 `H−plateC` = 2 mm，凸台顶面高程 20 mm） |
+| 法兰内径 B1 | 77.5 mm | A 系列通孔（配 φ76.1 钢管） |
+| 实测网格指标 | 面数 **6,272**；包围盒 **185 × 185 × 20 mm** | 水密流形（异常无向边 0），理论体积误差 <0.2% |
+| 体积与参考质量 | 体积 376.28 cm³，20# 钢（7.85 g/cm³）参考净重约 **2.95 kg** | 未计坡口与倒角，密封水线以平面简化 |
+| 文件 SHA-256（v1.16 重建后） | `c5fd46e45258da1d48ced2f3d1f95e702b244d65a34c654af67a901a907c8ec9` | ID=34 与 slug 保持不变，版本号经下架/发布递增 |
 
-- 预览图：纯 TS z-buffer 正交渲染 4 个视角（35°/36° 主视轴测、近正俯视密封面、215°/-40° 仰视背面、-60°/14° 低仰角侧视），400×400 WebP，每张 2.5–4.5 KB（合计约 15.2 KB）。
-- 复现素材：`pnpm seed:flange`（生成脚本 `src/scripts/seed-flange-dn65.ts`），随后 `pnpm preprocess .data/seed/dn65-pn10-flange`。
+- 预览图：纯 TS z-buffer 正交渲染 4 个视角（35°/36° 主视轴测、近正俯视密封面、215°/-40° 仰视背面、-60°/14° 低仰角侧视），400×400 WebP。
+- **复现/重建入口**：v1.16 起 PN10/PN16 法兰统一用 `pnpm catalog:build -- --family pl-pn10|pl-pn16 [--rebuild]`（尺寸源 `src/lib/standard-catalog.ts`）。旧 `seed:flange`（`src/scripts/seed-flange-dn65.ts`）与 `seed:parts` 的 PN10 法兰段是早期「盘厚 C + 凸台 f1」口径（总高多算 f1），**仅保留作历史脚手架参考，不要再用它们覆盖已重建的法兰**（其 bundle 仍被 `verify:p0` 仅用于上传链路自测临时件，不影响正式货架）。
 
 ### 9.2 批量参数化建模工具链与目录展示
 
 - **通用 CAD 内核**：`src/lib/cad-kit.ts` 提炼 `MeshBuilder`（带洞任意多边形平面三角化、外壁拉伸、台阶环、90° 弯管扫掠、逐边配对水密流形断言与正有向体积校验、二进制 STL 导出、4 视角 z-buffer 渲染 WebP，取景缩放按包围盒最大边 `250/span` 自适应防斜角裁边）。螺母、弯头与法兰新增件均由它生成（螺母单壳体 504 面；弯头 14,112 面）。
-- **一键扩充目录**：`pnpm seed:parts`（`src/scripts/seed-standard-parts.ts`，可选参数如 `pnpm seed:parts flange` 按子串过滤）为每个零件在 `.data/seed-parts/<slug>/` 产 STL、4 张 WebP 与 `meta.json`，调用 `pnpm preprocess` 打包后经 HTTP 调真实 Admin 接口（使用 `env.ADMIN_API_TOKEN`/`ADMIN_CSRF_TOKEN`，不硬编码 Token）上传、等待在线 Worker 9 步校验（分类以 meta.json 自动挂载）、人工发布接口发布并等待 Outbox `processed`。幂等：已 `published` 跳过，未上架草稿断点续传（复用原资源 ID），兼容创建接口 `201` 返回。
+- **尺寸目录批量生产管线（v1.16 R1-C 正式落地）**：
+  - 纯函数目录模块 `src/lib/standard-catalog.ts`：`FLANGE_FAMILIES` 收录 HG/T 20592-2009 PL-RF A 系列 **PN10 与 PN16 各 DN10–DN300 共 15 档**（`dn, pipeOD, D, K, L, n, bolt, C, d, f1=2, B1`）。尺寸统一取自同一标准库：英科宇 HG/T 20592-2009 **表 8.2.1-3（PL PN10）、表 8.2.1-4（PL PN16）、表 3.2.5-1（RF 密封面）**，不混抄 GB/T 9124.1 或 EN 1092-1（关键差异：HG f1=2、PN10 DN200 `n=8` 而 PN16 `n=12`、PN10 DN250 D=395/M20 而 PN16 D=405/M24、DN300 突面外径 PN10 `d=370` vs PN16 `d=378`）。表列 C 含 f1 口径经华博对照原版标准说明与 EN 1092-1 Type 01 PL DN50 PN16 理论重量 2.47 kg 精确反算验证（17 mm 光身+3 mm 突面算得 2.469 kg）。
+  - `validateFlangeRow` 校验正数、孔数 4 的倍数、`f1<C`、`B1>pipeOD`、`B1<d`、螺栓孔内缘不侵入密封面 `(K−L)/2 > d/2`、外缘不出外圆 `(K+L)/2 < D/2`；`buildPlFlangeMesh` 用 `MeshBuilder.addSteppedRing(D/2, B1/2, d/2, holes, C−f1, C, 360, 360)` 建模（跨中对称相位 `π/n + 2πj/n`），内置水密断言与体积对照；`buildPlFlangeMeta` 生成带 12 项有序 `specs.dimensions`（含 `C` 总厚与 `C_body` 光身板厚）、明确厚度口径说明的 `meta.json`。
+  - CLI `src/scripts/generate-catalog.ts`（`pnpm catalog:build`）：参数 `--family pl-pn10|pl-pn16|all`（支持逗号分隔）、`--dn 15,65`、`--rebuild`、`--dry-run`。在 `.data/catalog/<slug>/` 生成 STL、4 视角 WebP（回填真实字节数）与 `meta.json`，跑 `pnpm preprocess` 并对打包后 `meta.json` 再做一次 `validateMetaJson`。新建走 `POST /api/admin/assets/` → `bundle` → `bundle/complete` → 等在线 Worker `reviewed`（自动合并规格派生标签）→ `review` publish → 等 Outbox `processed`；`--rebuild` 对存量已上架资源先 `unpublish` 再重传换包（保持原 ID/slug），单件失败汇总并继续其余、末尾非零退出。R1-C 实跑：PN16 新建 15 个（ID #110–124），PN10 重建 11 个 + 新建 4 个（DN10 #125、DN200–300 #126–128），**0 失败**，法兰分类达 30 个并首次触发前台 `/categories/mechanical/flanges/page/2/` 分页。
+- **早期扩充脚本（螺母/弯头沿用；法兰段已废弃勿覆盖线上）**：`pnpm seed:parts`（`src/scripts/seed-standard-parts.ts`，可选参数如 `pnpm seed:parts flange` 按子串过滤）为每个零件在 `.data/seed-parts/<slug>/` 产 STL、4 张 WebP 与 `meta.json`，调用 `pnpm preprocess` 打包后经 HTTP 调真实 Admin 接口（使用 `env.ADMIN_API_TOKEN`/`ADMIN_CSRF_TOKEN`，不硬编码 Token）上传、等待在线 Worker 9 步校验（分类以 meta.json 自动挂载）、人工发布接口发布并等待 Outbox `processed`。幂等：已 `published` 跳过，未上架草稿断点续传（复用原资源 ID），兼容创建接口 `201` 返回。
 - **前台整体视觉与交互结构（v1.6 参考 MakerWorld 重构）**：
-  - **全局外壳（`SiteChrome`）**：`RootLayout`（`force-dynamic`）服务端查询分类树与格式计数，经 `activeLandingFormats` 过滤为「白名单内且当前已上架供给 > 0」后传入客户端 `SiteChrome`（v1.14 起顶栏/侧栏不再写死 STEP/DXF）。桌面端左侧固定 **228px 白色侧边栏**（Logo、「发现精选 / 全部分类」、按真实供给动态生成的格式专区（当前为 STL 22 / OBJ 1）带计数、「模型分类」树含小图标与计数、底部合规与管理后台链接），当前分类采用 `bg-brand-soft text-brand` 浅绿底高亮且**仅高亮最精确节点**；右侧主区配 **64px 吸顶毛玻璃顶栏 + 大圆角胶囊搜索框**（`bg-[#f3f4f6]` focus 时白底加品牌绿 ring）与「免费 · 免登录」绿标。移动端（`<1024px`）侧边栏收起为**抽屉菜单**（遮罩、Esc 关闭、路由切换自动关闭、锁定背景滚动），顶栏提供汉堡按钮与紧凑搜索。品牌主色 `brand = #00ae42`（hover `#009639`），激活胶囊用墨色 `ink = #18191c` 圆角 pill。
+  - **全局外壳（`SiteChrome`）**：`RootLayout`（`force-dynamic`）服务端查询分类树与格式计数，经 `activeLandingFormats` 过滤为「白名单内且当前已上架供给 > 0」后传入客户端 `SiteChrome`（v1.14 起顶栏/侧栏不再写死 STEP/DXF）。桌面端左侧固定 **228px 白色侧边栏**（Logo、「发现精选 / 全部分类」、按真实供给动态生成的格式专区（当前为 STL 41 / OBJ 1）带计数、「模型分类」树含小图标与计数、底部合规与管理后台链接），当前分类采用 `bg-brand-soft text-brand` 浅绿底高亮且**仅高亮最精确节点**；右侧主区配 **64px 吸顶毛玻璃顶栏 + 大圆角胶囊搜索框**（`bg-[#f3f4f6]` focus 时白底加品牌绿 ring）与「免费 · 免登录」绿标。移动端（`<1024px`）侧边栏收起为**抽屉菜单**（遮罩、Esc 关闭、路由切换自动关闭、锁定背景滚动），顶栏提供汉堡按钮与紧凑搜索。品牌主色 `brand = #00ae42`（hover `#009639`），激活胶囊用墨色 `ink = #18191c` 圆角 pill。
   - **前台侧栏折叠交互（v1.8，参考 MakerWorld 折叠逻辑）**：展开态侧边栏宽 **228px**，Logo 文字右侧（侧栏顶部右侧）有 `aria-label="收起侧边栏"` 面板图标按钮；点击后侧栏宽度平滑收缩为 **72px** 图标栏（`data-collapsed="true"`，右侧内容区 `lg:pl` 同步由 `228px` 过渡为 `72px`），正文仅保留图标项（发现精选、全部分类、各格式与一级分类，隐藏文字/计数/子分类/底脚链接，图标附 `title` 提示）。折叠态顶部默认只显示 **Logo 图标**（`LogoMark`）；**鼠标移入折叠侧边栏（或键盘聚焦顶部区域）时 Logo 图标原位切换为「展开侧边栏」图标按钮**，鼠标移出恢复 Logo 图标；点击展开按钮恢复 228px 展开态。折叠状态写入 `localStorage('uisum-front-sidebar-collapsed')`（挂载后 `useEffect` 读取，避免 SSR 水合不一致）；移动端 `<1024px` 抽屉始终渲染完整展开内容，不受桌面折叠影响。新增 `IconSidebarCollapse` / `IconSidebarExpand` 图标。
   - **卡片（`AssetCard`）**：无边框卡片——`aspect-square` 圆角 16px 浅灰底大图（与 400×400 预览图比例一致），悬浮时图片 `scale-[1.06]` 放大、卡片上浮并投柔和阴影、左下角浮现品牌绿「免费下载」胶囊；左上 `3D/2D` 半透徽标、右下 `STL` 墨色格式徽标；图下方**单行截断标题**（悬浮变绿）+ 底部信息行（左「工业标准模型」、右下载图标与真实累计下载次数 `compactCount` 格式化）。
   - **首页与列表页**：首页首屏**常驻**深绿工业渐变 Hero Banner（H1、标准号副标题、`DN65/PN10/法兰/螺母/弯头` 热门搜索胶囊、3 格数据指标；v1.11 起分类/格式/关键词筛选与翻页均保留 Hero，消除布局跳动；「已上架模型」固定显示全局已上架总数 `globalTotal` 而非筛选结果数）；下方为横向可滚动（`.no-scrollbar`）「按分类浏览」短名胶囊条（`category-meta.ts` 提供短名与图标映射，始终显示以便切换）。**首页分类胶囊为原地筛选按钮（v1.11 经讨论拍板）**：链接为 `/?category=<slug>`（`homeBrowseHref` 生成，`<Link scroll={false}>` 客户端无刷新切换且不滚回顶部，无 JS 也可直接抓取），复用 `queryPublicAssets({ categorySlug })` 做分类子树聚合，支持再次点击当前胶囊取消分类、`?category=` 与 `format`/`q`/`page` 组合筛选；「全部」清分类保留格式等条件，标题行在有筛选时内联「清除筛选」（回 `/`）且标题显示当前分类名/`搜索「q」`/`筛选结果`；筛选态分类条右侧原「查看全部 →」变为「进入「XX」分类页 →」直达 `/categories/<slug>/` 正式落地页，非筛选态「查看全部 →」指向首个根分类 `navTree[0].slug`。不存在/不可见分类 slug 返回 404，非法格式 category 忽略按未筛选处理；所有带 `category`/`q`/`format`/`page` 的首页 URL 均 `noindex, follow` + canonical 回 `/`。标题行右侧放格式筛选 `FormatPills`（同样 `<Link scroll={false}>` 并保留 `category`）；网格为 `grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5` 每页 24 条（分页 URL 保留 `category`）。分类落地页（侧栏导航、「查看全部」、「进入分类页」到达）含面包屑、分类图标标题头、分类内胶囊搜索框、横向子分类/同级胶囊流（短名与「父类（全部）」并存）与格式筛选条；格式页含 `格式落地页切换` 胶囊与卡片网格。
@@ -425,8 +433,10 @@ bundle.zip（解压后的目录结构）
 |---|---|---|---|
 | R1-A | 热身修复：多关键词分词 AND 搜索；格式导航按供给动态化（补 OBJ 白名单与说明、0 供给 STEP/DXF 落地页改 404 防软空页、顶栏/侧栏/切换胶囊不再硬编码） | ✅ 已完成（v1.14） | 35 单测、239 项 `verify:p0`、Playwright 实测 0 报错 |
 | R1-B | `meta.json` 工程规格结构化（`specs` schema + Worker 入库与派生标签 + 详情页规格优先展示 + 存量 21 个标准件回填、非标准 12 面示意轴承保留几何降级） | ✅ 已完成（v1.15） | 40 单测、245 项 `verify:p0`、Playwright 桌面/移动端无溢出实测 |
-| R1-C | 整合可配置尺寸表批量生成器，核准并扩充 HG/T 20592 PN16 法兰系列（真实上传/校验/发布链路上架） | ⏳ 待开工 | — |
-| R2+ | 继续扩下一批标准件系列（GB/T 6170 螺母补齐 M6–M24、GB/T 12459 弯头、多部件阀门装配体与新一级分类等，核准先行） | ⏳ 持续规划 | — |
+| R1-C | 整合可配置尺寸表批量生成器（`standard-catalog.ts` + `catalog:build`）；上架 HG/T 20592 PL-RF PN16 A 系列 DN10–DN300 全 15 档；修正口径 C 含 f1=2 并经真实下架换包链路重建 11 个存量 PN10 + 补齐 DN10/200/250/300，形成 PN10+PN16 各 15 档（法兰 30 个）；顺带修复 `/api/search/` `take` 与真实 `total` | ✅ 已完成（v1.16） | 45 单测、256 项 `verify:p0`、Playwright 分页/规格/移动端实测 0 报错 |
+| R2-A | 法兰第二批：HG/T 20592 PL-RF **PN25**（表 8.2.1-5 + 表 3.2.5-1 PN25 列 `d`，注意 DN50/65/80/100 的 d 与 PN10/16 不同）扩 15 档；可按需扩带颈对焊 WN-RF（注意含颈高 H 与坡口参数） | ⏳ 下一批优先 | — |
+| R2-B | 紧固件与管件补齐：GB/T 6170-2015 螺母目录化并补齐优选系列 M5/M6/M24（已核准 2015 版优选 s/m：M5=8/4.7、M6=10/5.2、M8=13/6.8、M10=16/8.4、M12=18/10.8、M16=24/14.8、M20=30/18、M24=36/21.5，现有 5 个 s/m 正确无需改几何，可补全 dimensions 规格；M14=21 为非优选暂不收录）；GB/T 12459 弯头按已核准 DN 扩充；在 `mechanical/bearings` 新增 GB/T 276 真实深沟球轴承（保留 #1 作无 specs 降级对照或另建降级样本） | ⏳ 规划 | — |
+| R2-C | 多部件阀门/管件装配体与新一级分类（如阀门大类下的截止阀/闸阀、管法兰垫片与紧固件组合包），规格 facet 参数筛选按需评估 | ⏳ 持续规划 | — |
 
 ---
 
@@ -442,6 +452,8 @@ bundle.zip（解压后的目录结构）
 ---
 
 ## 修订记录
+
+- v1.16（2026-12-31）：**R1-C 尺寸表批量生成器与法兰系列扩充收口**。① 尺寸核准：统一以英科宇 HG/T 20592-2009 表 8.2.1-3（PL PN10）、表 8.2.1-4（PL PN16）与表 3.2.5-1（RF 密封面）为源，明确 f1=2（全系列）、PN10 与 PN16 仅在部分档位厚度相同、DN200/250/300 孔数孔径外径显著不同（DN200 PN10 n=8 vs PN16 n=12；DN250 PN10 D=395/M20 vs PN16 D=405/M24；DN300 d PN10=370 vs PN16=378）；「表列 C 已含 f1」经 EN 1092-1 PL DN50 PN16 理论重量 2.47 kg 精确反算验证（C−f1=17 + f1=3 得 2.469 kg）。② 纯函数目录 `src/lib/standard-catalog.ts`：PN10/PN16 各 15 档尺寸表、`validateFlangeRow` 几何不变量（螺栓孔不侵密封面不出外圆、B1>pipeOD 等）、`buildPlFlangeMesh`（盘厚 `C−f1`、凸台顶面高程 `C`、跨中对称孔位、360 段水密网格，体积与解析理论值误差 <0.2%）、`buildPlFlangeMeta`（12 项有序尺寸参数含 `C` 与光身厚 `C_body`、说明厚度口径的 `notes`）。③ CLI `src/scripts/generate-catalog.ts`（`pnpm catalog:build`）：支持 `--family`/`--dn`/`--rebuild`/`--dry-run`，`preprocess` 打包前后双重 Schema 校验，走真实上传→在线 Worker 9 步校验（自动派生规格标签）→发布→Outbox `processed` 链路；`--rebuild` 对已上架同 slug 资源先 `unpublish` 再换包（ID/slug 不变）。实跑上架 PN16 15 档（#110–124）、重建既有 PN10 11 档（修正旧 `C+f1` 总厚多算与误填 f1=3）并新建 PN10 4 档（DN10/200/250/300），全站已上架 **41**、法兰分类 **30**、Outbox 积压 0。④ 顺带修复真实缺陷：`GET /api/search/` 原硬编码 `take: 24` 且 `total=items.length`（内容超 24 后总数失真、忽略分页上限参数），改为调用 `queryPublicAssets` 支持 `take`（默认 24、夹取 1–60）并返回真实 `total`。⑤ 测试与实测：新增 `tests/standard-catalog.test.ts` 5 项（单测 40→**45** 全过），`verify:p0` 245→**256 项断言**全过并自动清理临时数据；Playwright 实测法兰分类第 1 页 24 卡、第 2 页 6 卡且分页链接出现，`dn250-pn16-flange` 详情 6 卡+12 行尺寸表、WebP 预览全加载、规格数值准确（D=405, K=355, C=29, C_body=27, d=320），多词搜索 `DN250 PN16 法兰` 仅命中目标 PN16 法兰，桌面与移动端 390px 均无横向溢出、0 JS 报错。Token 未改。
 
 - v1.0（2026-12-30）：归并原架构纪要 v2.6、ADR-001 与 B4-00~06 契约文档为单一总文档；DDL 移至 `db/schema.sql`、`meta.json` Schema 移至 `config/meta.schema.json`（程序运行时直接读取，故作为机器文件单独保留）；收录实际已实现的 `/admin/` 网页后台、Cookie 会话与 BigInt 序列化修复；新增真实 DN65 PN10 PL-RF 法兰测试资源规格记录。旧文档已备份至 `/tmp/uisum-docs-backup-20261230`。
 - v1.1（2026-12-30）：本地闭环收口——`commitAssetEvent` 改原子自增 version + upsert + Redis 投递失败兜底（`queued:false`）；`handleSyncCache` 增加条件更新原子认领、动态读取 purge 配置、明确返回结果枚举；新增 `PATCH /api/admin/assets/:id/` 支持已发布资源改标题重发（`ASSET_UPDATED`）；补齐白名单与 sitemap 契约（非白名单 `/formats/<fmt>/` 404、筛选参数 noindex、sitemap 仅收非空有效落地页/分类）；新增公网搜索 `src/lib/search.ts` 与 `GET /api/search/`、首页/顶栏搜索框；新增 `pnpm verify:p0` 集成验证脚本并实跑 59 项断言全部通过。
