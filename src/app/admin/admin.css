@@ -8,8 +8,8 @@
 .adm-brand { display: flex; align-items: center; gap: 10px; }
 .adm-brand h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -0.3px; color: #0f172a; }
 .adm-env { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
-.adm-tabs { display: flex; gap: 4px; align-self: stretch; }
-.adm-tab { appearance: none; border: 0; background: none; padding: 0 16px; font-size: 14px; font-weight: 600; color: #64748b; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.adm-tabs { display: flex; gap: 4px; align-self: stretch; max-width: 100%; overflow-x: auto; }
+.adm-tab { appearance: none; border: 0; background: none; padding: 0 14px; white-space: nowrap; font-size: 14px; font-weight: 600; color: #64748b; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .adm-tab:hover { color: #1e293b; }
 .adm-tab.active { color: #2563eb; border-bottom-color: #2563eb; }
 .adm-header-links { display: flex; gap: 14px; align-items: center; font-size: 13px; }

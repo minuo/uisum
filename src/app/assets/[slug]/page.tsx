@@ -5,6 +5,7 @@ import { env, publicAssetUrl } from "@/lib/env";
 import { getAffiliateChannels } from "@/lib/affiliate";
 import { DownloadButton } from "@/components/download-button";
 import { AdSlot } from "@/components/ad-slot";
+import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,22 @@ export default async function AssetDetailPage({ params }: PageProps) {
   const meta = asset.meta as Record<string, any>;
   const base = env.PUBLIC_BASE_URL.replace(/\/$/, "");
   const affiliateChannels = getAffiliateChannels();
+  const catIds = asset.categories.map((c) => c.categoryId);
+  const relatedAssets = catIds.length
+    ? await prisma.asset.findMany({
+        where: { status: "published", id: { not: asset.id }, categories: { some: { categoryId: { in: catIds } } } },
+        select: {
+          slug: true,
+          title: true,
+          summary: true,
+          kind: true,
+          preview: { select: { sheets: true } },
+          files: { select: { format: true } },
+        },
+        orderBy: { publishedAt: "desc" },
+        take: 6,
+      })
+    : [];
   const breadcrumb = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -181,6 +198,32 @@ export default async function AssetDetailPage({ params }: PageProps) {
           <AdSlot slot="detail-sidebar" className="mt-2" />
         </aside>
       </div>
+
+      {relatedAssets.length > 0 && (
+        <section aria-label="相关资源" className="space-y-4 border-t border-slate-200 pt-8">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold">相关资源</h2>
+            {asset.categories[0] && (
+              <a href={`/categories/${asset.categories[0].category.slug}/`} className="text-xs text-blue-700 hover:underline">
+                查看更多{asset.categories[0].category.name} →
+              </a>
+            )}
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {relatedAssets.map((r) => (
+              <AssetCard
+                key={r.slug}
+                slug={r.slug}
+                title={r.title}
+                summary={r.summary}
+                kind={r.kind}
+                thumbUrl={firstPreviewImageUrl(r.preview)}
+                formats={[...new Set(r.files.map((f) => f.format.toLowerCase()))].sort()}
+              />
+            ))}
+          </div>
+        </section>
+      )}
     </article>
   );
 }

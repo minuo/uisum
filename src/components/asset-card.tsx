@@ -21,12 +21,14 @@ export function AssetCard({
   summary,
   kind,
   thumbUrl,
+  formats,
 }: {
   slug: string;
   title: string;
   summary: string;
   kind: string;
   thumbUrl?: string | null;
+  formats?: string[];
 }) {
   return (
     <a
@@ -47,6 +49,16 @@ export function AssetCard({
       <div className="flex flex-1 flex-col p-4">
         <h2 className="line-clamp-2 text-sm font-medium text-slate-900 group-hover:text-blue-700">{title}</h2>
         <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-slate-500">{summary}</p>
+        {formats && formats.length > 0 && (
+          <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
+            {formats.map((f) => (
+              <span key={f} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-600">
+                {f}
+              </span>
+            ))}
+            <span className="ml-auto self-center text-[11px] text-slate-400">免费下载</span>
+          </div>
+        )}
       </div>
     </a>
   );

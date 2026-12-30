@@ -561,7 +561,7 @@ async function main() {
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
 
     // ---------- 验证④：安全响应头、B6 合规四页、下载幂等并发与侵权投诉快速下架闭环 ----------
-    console.log("\n[验证④] 安全头 / 合规四页 / 幂等并发 / 侵权投诉下架闭环");
+    console.log("\n[验证⑤] 安全头 / 合规四页 / 幂等并发 / 侵权投诉下架闭环");
     const homeResp = await fetchRaw("/");
     assertEqual(homeResp.headers.get("x-content-type-options"), "nosniff", "全站响应携带 X-Content-Type-Options: nosniff 安全头");
     const homeHtml = await homeResp.text();
@@ -672,6 +672,104 @@ async function main() {
     }
     assert(rateLimitedHit, "同一 IP 1 小时内第 6 次提交投诉触发限流（429 RATE_LIMITED）");
 
+    // ---------- 验证⑥：前台筛选/分类导航/相关资源 + 联盟 Redis 计数 + 管理端数据看板 ----------
+    console.log("\n[验证⑥] 前台筛选浏览、相关资源、联盟点击计数与运营数据看板");
+    const browseHomeHtml = await (await fetchRaw("/")).text();
+    assert(
+      browseHomeHtml.includes('href="/categories/mechanical/flanges/"') && browseHomeHtml.includes('aria-label="按文件格式筛选"') && browseHomeHtml.includes('aria-label="按分类浏览"'),
+      "首页含分类导览（二级分类胶囊）与格式筛选胶囊",
+    );
+
+    const homeStlRes = await fetchRaw("/?format=stl");
+    const homeStlHtml = await homeStlRes.text();
+    assert(
+      homeStlRes.status === 200 && homeStlHtml.includes('content="noindex, follow"') && homeStlHtml.includes(`href="${PUBLIC_BASE}/"`) && homeStlHtml.includes("筛选结果"),
+      "首页 ?format=stl 筛选生效且 noindex + canonical 回 /",
+    );
+    const homeEmptyHtml = await (await fetchRaw(`/?q=zz-no-match-${runToken}`)).text();
+    assert(homeEmptyHtml.includes("没有匹配的资源"), "首页无结果关键词展示明确空态文案");
+
+    const catStlCount = await prisma.asset.count({
+      where: {
+        status: "published",
+        files: { some: { format: "stl" } },
+        categories: { some: { category: { OR: [{ slug: "mechanical/flanges" }, { slug: { startsWith: "mechanical/flanges/" } }] } } },
+      },
+    });
+    const catStlRes = await fetchRaw("/categories/mechanical/flanges/?format=stl");
+    const catStlHtml = (await catStlRes.text()).replace(/<!-- -->/g, "");
+    assert(
+      catStlRes.status === 200 &&
+        catStlHtml.includes(`共 ${catStlCount} 个已上架资源`) &&
+        catStlHtml.includes('content="noindex, follow"') &&
+        catStlHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`) &&
+        catStlHtml.includes("清除筛选"),
+      `分类页 ?format=stl 真实过滤结果数（共 ${catStlCount} 个）且 noindex + canonical 回基础分类页`,
+    );
+    const dxfExpected = await prisma.asset.count({
+      where: { status: "published", files: { some: { format: "dxf" } }, categories: { some: { category: { slug: { startsWith: "mechanical/flanges" } } } } },
+    });
+    const catDxfHtml = (await (await fetchRaw("/categories/mechanical/flanges/?format=dxf")).text()).replace(/<!-- -->/g, "");
+    assert(catDxfHtml.includes(`共 ${dxfExpected} 个已上架资源`), "分类页切换 ?format=dxf 按真实已上架数过滤（非全局结果）");
+
+    const mechHtml = await (await fetchRaw("/categories/mechanical/")).text();
+    assert(mechHtml.includes('aria-label="子分类导航"') && mechHtml.includes('href="/categories/mechanical/fittings/"'), "父级分类页展示子分类导航胶囊");
+    const childHtml = (await (await fetchRaw("/categories/mechanical/flanges/")).text()).replace(/<!-- -->/g, "");
+    assert(
+      childHtml.includes('aria-label="面包屑"') &&
+        childHtml.includes('href="/categories/mechanical/"') &&
+        childHtml.includes("机械零件（全部）") &&
+        childHtml.includes('href="/categories/mechanical/fasteners/"'),
+      "二级分类页含面包屑、父级「全部」入口与同级分类切换胶囊",
+    );
+
+    const fmtPageHtml = await (await fetchRaw("/formats/stl/")).text();
+    assert(
+      fmtPageHtml.includes('aria-label="格式落地页切换"') && fmtPageHtml.includes("<img") && fmtPageHtml.includes('aria-label="按分类浏览"') === false,
+      "/formats/stl/ 展示格式切换、缩略图卡片与介绍文案结构",
+    );
+    const fmtSearchHtml = await (await fetchRaw("/formats/stl/?q=DN65")).text();
+    assert(fmtSearchHtml.includes('content="noindex, follow"') && fmtSearchHtml.includes("/assets/dn65-pn10-flange/"), "/formats/stl/?q=DN65 走相关性检索命中法兰且保持 noindex");
+
+    const detailRelatedHtml = await (await fetchRaw("/assets/dn65-pn10-flange/")).text();
+    const relatedIdx = detailRelatedHtml.indexOf('aria-label="相关资源"');
+    assert(relatedIdx > 0, "详情页展示「相关资源」区块");
+    const relatedSection = detailRelatedHtml.slice(relatedIdx, detailRelatedHtml.length);
+    const relatedPart = relatedSection.split("</section>")[0] ?? "";
+    assert(
+      relatedPart.includes("/assets/") && !relatedPart.includes('href="/assets/dn65-pn10-flange/"') && !detailRelatedHtml.includes('"3DModel"'),
+      "相关资源推荐包含同类其他资源、不含当前资源自身链接，且详情仍不含 3DModel 结构化数据",
+    );
+
+    // 联盟点击 Redis 计数（专用临时渠道 verify-stats，测试后清理计数）
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    await redis.set("go:channel:verify-stats", JSON.stringify({ target_url_template: "https://example.com/stats-check", partner_tag: "tag" }));
+    goKeysToDelete.push("go:channel:verify-stats");
+    const statsTotalKey = "go:clicks:total:verify-stats";
+    const statsDailyKey = `go:clicks:daily:${todayUtc}`;
+    await redis.del(statsTotalKey);
+    await redis.hdel(statsDailyKey, "verify-stats");
+    assertEqual((await fetchRaw("/go/verify-stats/")).status, 302, "临时统计渠道第 1 次 /go/verify-stats/ 返回 302");
+    assertEqual((await fetchRaw("/go/verify-stats/")).status, 302, "临时统计渠道第 2 次 /go/verify-stats/ 返回 302");
+    assertEqual(Number(await redis.get(statsTotalKey)), 2, "Redis 累计点击计数 go:clicks:total 精确累加为 2");
+    assertEqual(Number(await redis.hget(statsDailyKey, "verify-stats")), 2, "Redis 当日 hash 点击计数精确累加为 2");
+
+    assertEqual((await fetchRaw("/api/admin/stats/")).status, 401, "数据看板 API 未授权访问返回 401");
+    const statsRes = await fetchRaw("/api/admin/stats/", { headers: adminHeaders() });
+    const statsBody = (await statsRes.json()) as {
+      daily: Array<{ date: string; downloads: number; clicks: number }>;
+      downloads: { total: number };
+      top_assets: unknown[];
+      outbox: { processed: number };
+      affiliate_channels: Array<{ channel_id: string; total_clicks: number }>;
+      format_breakdown: Array<{ format: string; downloads: number }>;
+    };
+    assertEqual(statsRes.status, 200, "数据看板 API 鉴权后返回 200");
+    assertEqual(statsBody.daily.length, 14, "看板返回连续 14 天趋势序列（含补零日期）");
+    assert(statsBody.downloads.total >= 1 && statsBody.outbox.processed >= 1, "看板统计真实 download_logs 与 Outbox 处理数据");
+    assert(statsBody.affiliate_channels.some((c) => c.channel_id === "verify-stats" && c.total_clicks === 2), "看板联盟渠道表包含临时探针渠道的 2 次点击");
+    assert(statsBody.format_breakdown.some((f) => f.format === "STL"), "看板格式分布包含 STL");
+
     console.log(`\n=== 全部通过：${passed} 项断言成功 ===`);
   } finally {
     restoreCdnEnv();
@@ -682,6 +780,17 @@ async function main() {
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
     for (const key of tempKeysToDelete) await unlink(key).catch(() => undefined);
     for (const key of goKeysToDelete) await redis.del(key).catch(() => undefined);
+    // 清理临时验证渠道在 Redis 中的点击计数（不动 demo-hardware 等真实渠道数据）
+    const testChannels = ["verify-stats", "verify-ok"];
+    for (const ch of testChannels) {
+      await redis.del(`go:clicks:total:${ch}`).catch(() => 0);
+    }
+    const dayKeysToClean = new Set([new Date().toISOString().slice(0, 10), new Date(Date.now() - 86400_000).toISOString().slice(0, 10)]);
+    for (const d of dayKeysToClean) {
+      for (const ch of testChannels) {
+        await redis.hdel(`go:clicks:daily:${d}`, ch).catch(() => 0);
+      }
+    }
     await prisma.urlRedirect.deleteMany({ where: { note: "verify:p0" } }).catch(() => undefined);
     if (createdAssetId !== null) {
       try {

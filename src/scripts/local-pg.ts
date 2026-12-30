@@ -49,7 +49,9 @@ async function main(): Promise<void> {
     console.log("[local-pg] 分类种子已同步");
   }
 
-  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 10 });
+  // 本地无连接池中间件，Web/Worker/CLI 各自持有 Prisma 连接池；默认上限调到 50 防 idle 占满导致新连接挂起。
+  const maxConnections = Number(process.env.LOCAL_PG_MAX_CONNECTIONS ?? 50);
+  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections });
   await server.start();
   console.log(`[local-pg] 就绪：postgresql://postgres:postgres@127.0.0.1:${port}/postgres?schema=public`);
 

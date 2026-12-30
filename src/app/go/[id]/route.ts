@@ -1,5 +1,6 @@
 import { apiError } from "@/lib/http";
 import { redis } from "@/lib/rate-limit";
+import { recordAffiliateClick } from "@/lib/affiliate-stats";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") {
     return apiError(request, 502, "CHANNEL_CONFIG_INVALID", "联盟目标仅允许 http/https");
   }
+
+  // 仅写 Redis 计数，不查业务库；内部已捕获异常，不影响跳转。
+  await recordAffiliateClick(id);
 
   return new Response(null, {
     status: 302,

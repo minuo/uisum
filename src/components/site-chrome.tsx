@@ -12,25 +12,37 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   return (
     <>
       <header className="border-b border-slate-200 bg-white">
-        <nav className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-6">
+        <nav className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex items-center gap-4 sm:gap-6">
             <a href="/" className="text-lg font-semibold tracking-tight">UISUM</a>
-            <span className="text-sm text-slate-500">工业图纸 · 3D 模型 · 免费下载</span>
-            <div className="hidden gap-3 text-sm text-slate-600 md:flex">
-              <a href="/formats/stl/" className="hover:underline">STL</a>
-              <a href="/formats/step/" className="hover:underline">STEP</a>
-              <a href="/formats/dxf/" className="hover:underline">DXF</a>
+            <span className="hidden text-sm text-slate-500 sm:inline">工业图纸 · 3D 模型 · 免费下载</span>
+            <div className="hidden items-center gap-3 text-sm text-slate-600 md:flex">
+              <a href="/categories/mechanical/" className="hover:text-slate-900 hover:underline">分类</a>
+              <a href="/formats/stl/" className="hover:text-slate-900 hover:underline">STL</a>
+              <a href="/formats/step/" className="hover:text-slate-900 hover:underline">STEP</a>
+              <a href="/formats/dxf/" className="hover:text-slate-900 hover:underline">DXF</a>
             </div>
           </div>
-          <form action="/" method="get" className="flex items-center gap-1">
-            <input type="search" name="q" placeholder="搜索图纸/型号" className="w-40 rounded border border-slate-300 px-2.5 py-1 text-xs" />
-            <button type="submit" className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs hover:bg-slate-100">搜索</button>
+          <form action="/" method="get" className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
+            <input
+              type="search"
+              name="q"
+              placeholder="搜索图纸/型号"
+              className="min-w-0 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs sm:w-44"
+            />
+            <button type="submit" className="shrink-0 rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs hover:bg-slate-100">搜索</button>
           </form>
         </nav>
+        <div className="flex items-center gap-4 border-t border-slate-100 px-4 py-2 text-xs text-slate-600 md:hidden">
+          <a href="/categories/mechanical/" className="font-medium text-slate-800">全部分类</a>
+          <a href="/formats/stl/">STL</a>
+          <a href="/formats/step/">STEP</a>
+          <a href="/formats/dxf/">DXF</a>
+        </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
       <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-6 text-xs text-slate-500">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-xs text-slate-500 sm:px-6">
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             <a href="/legal/license/" className="hover:text-slate-900 hover:underline">授权声明</a>
             <a href="/legal/terms/" className="hover:text-slate-900 hover:underline">投稿者协议</a>

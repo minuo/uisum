@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
-import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
 import { notFound, permanentRedirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { queryPublicAssets } from "@/lib/search";
+import { loadCategoryNavTree, loadPublishedFormatCounts, type CategoryNavNode } from "@/lib/category-browse";
+import { categoryBrowseHref } from "@/lib/browse-url";
+import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
+import { FormatPills, Pagination } from "@/components/browse-filters";
 
 export const dynamic = "force-dynamic";
 
@@ -27,22 +31,20 @@ function parseCategorySegments(segments: string[]): { slugPath: string; page: nu
   return { slugPath: rest.join("/"), page };
 }
 
-async function loadCategory(slugPath: string) {
-  return prisma.category.findUnique({ where: { slug: slugPath } });
+function findNavNode(nodes: CategoryNavNode[], slug: string): CategoryNavNode | null {
+  for (const n of nodes) {
+    if (n.slug === slug) return n;
+    const hit = findNavNode(n.children, slug);
+    if (hit) return hit;
+  }
+  return null;
 }
 
-// 父级分类聚合自身 + 所有子分类下的已上架资源。
-function categoryAssetWhere(slugPath: string) {
-  return {
-    status: "published",
-    categories: {
-      some: {
-        category: {
-          OR: [{ slug: slugPath }, { slug: { startsWith: `${slugPath}/` } }],
-        },
-      },
-    },
-  };
+async function loadCategory(slugPath: string) {
+  return prisma.category.findUnique({
+    where: { slug: slugPath },
+    include: { parent: true },
+  });
 }
 
 export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
@@ -64,45 +66,146 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
 }
 
 export default async function CategoryPage({ params, searchParams }: PageProps) {
-  const parsed = parseCategorySegments((await params).slug);
+  const rawSlug = (await params).slug;
+  const parsed = parseCategorySegments(rawSlug);
   if (!parsed) notFound();
   const filters = await searchParams;
   const hasFilter = Object.keys(filters).length > 0;
 
   // 契约：/page/1/ 统一 308 收敛到基础分类页；筛选参数页 canonical 回基础页。
-  if (parsed.page === 1 && !hasFilter && (await params).slug.includes("page")) {
+  if (parsed.page === 1 && !hasFilter && rawSlug.includes("page")) {
     permanentRedirect(`/categories/${parsed.slugPath}/`);
   }
 
   const category = await loadCategory(parsed.slugPath);
   if (!category) notFound();
 
-  const where = categoryAssetWhere(parsed.slugPath);
-  const total = await prisma.asset.count({ where });
+  const rawFormat = typeof filters.format === "string" ? filters.format.trim().toLowerCase() : "";
+  const format = /^[a-z0-9]{1,12}$/.test(rawFormat) ? rawFormat : "";
+  const q = typeof filters.q === "string" ? filters.q.trim().slice(0, 100) : "";
+
+  const [{ items: assets, total }, navTree, formatCounts] = await Promise.all([
+    queryPublicAssets({
+      q,
+      format,
+      categorySlug: parsed.slugPath,
+      take: PAGE_SIZE,
+      skip: (parsed.page - 1) * PAGE_SIZE,
+    }),
+    loadCategoryNavTree(),
+    loadPublishedFormatCounts(),
+  ]);
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (total === 0 ? parsed.page > 1 : parsed.page > totalPages) notFound();
 
-  const assets = await prisma.asset.findMany({
-    where,
-    select: { id: true, slug: true, title: true, summary: true, kind: true, preview: { select: { sheets: true } } },
-    orderBy: { publishedAt: "desc" },
-    skip: (parsed.page - 1) * PAGE_SIZE,
-    take: PAGE_SIZE,
-  });
+  const ids = assets.map((a) => BigInt(a.id));
+  const previewRows = ids.length
+    ? await prisma.assetPreview.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, sheets: true } })
+    : [];
+  const previewById = new Map(previewRows.map((p) => [p.assetId.toString(), p]));
 
-  const pageHref = (p: number) => (p <= 1 ? `/categories/${parsed.slugPath}/` : `/categories/${parsed.slugPath}/page/${p}/`);
-  const pageNums = Array.from({ length: totalPages }, (_, i) => i + 1).filter(
-    (p) => p === 1 || p === totalPages || Math.abs(p - parsed.page) <= 2,
-  );
+  const currentNav = findNavNode(navTree, parsed.slugPath);
+  const siblingNodes = currentNav
+    ? (navTree.find((r) => currentNav.slug.startsWith(`${r.slug}/`))?.children ?? [])
+    : [];
+  const childNavs = currentNav?.children ?? [];
+  const hasActiveFilter = Boolean(format || q);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">{category.name}</h1>
-        {total > 0 && <p className="mt-1 text-xs text-slate-500">共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${parsed.page}/${totalPages} 页` : ""}</p>}
+      <div className="space-y-3">
+        <nav aria-label="面包屑" className="text-xs text-slate-500">
+          <a href="/" className="hover:text-slate-900 hover:underline">首页</a>
+          {category.parent && (
+            <>
+              <span className="mx-1.5">/</span>
+              <a href={`/categories/${category.parent.slug}/`} className="hover:text-slate-900 hover:underline">{category.parent.name}</a>
+            </>
+          )}
+          <span className="mx-1.5">/</span>
+          <span className="text-slate-700">{category.name}</span>
+        </nav>
+
+        <div>
+          <h1 className="text-2xl font-semibold">{category.name}</h1>
+          <p className="mt-1 text-xs text-slate-500">
+            共 {total} 个已上架资源{totalPages > 1 ? ` · 第 ${parsed.page}/${totalPages} 页` : ""}
+            {category.parent ? "（当前分类）" : "（含下属子分类）"}
+          </p>
+        </div>
+
+        {childNavs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2" aria-label="子分类导航">
+            <span className="mr-1 text-xs text-slate-500">子分类</span>
+            {childNavs.map((c) => (
+              <a
+                key={c.slug}
+                href={`/categories/${c.slug}/`}
+                className={`rounded-md border px-2.5 py-1 text-xs transition ${
+                  c.count > 0
+                    ? "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
+                    : "border-slate-100 bg-white text-slate-400"
+                }`}
+              >
+                {c.name} <span className="text-slate-400">{c.count}</span>
+              </a>
+            ))}
+          </div>
+        )}
+
+        {category.parent && siblingNodes.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <a
+              href={`/categories/${category.parent.slug}/`}
+              className="rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-200"
+            >
+              {category.parent.name}（全部）
+            </a>
+            {siblingNodes.map((sib) => (
+              <a
+                key={sib.slug}
+                href={`/categories/${sib.slug}/`}
+                className={`rounded-md border px-2.5 py-1 transition ${
+                  sib.slug === parsed.slugPath
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"
+                }`}
+              >
+                {sib.name} <span className={sib.slug === parsed.slugPath ? "text-slate-300" : "text-slate-400"}>{sib.count}</span>
+              </a>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-4">
+          <FormatPills
+            options={formatCounts}
+            activeFormat={format}
+            makeHref={(f) => categoryBrowseHref(parsed.slugPath, { format: f, q })}
+          />
+          {hasActiveFilter && (
+            <a href={`/categories/${parsed.slugPath}/`} className="text-xs text-slate-500 hover:text-slate-900 hover:underline">清除筛选</a>
+          )}
+        </div>
+
+        <form action={`/categories/${parsed.slugPath}/`} method="get" className="flex max-w-md gap-2">
+          {format && <input type="hidden" name="format" value={format} />}
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            placeholder={`在「${category.name}」内搜索型号或标准…`}
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-slate-500"
+          />
+          <button type="submit" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs hover:bg-slate-100">搜索</button>
+        </form>
       </div>
+
       {assets.length === 0 ? (
-        <p className="text-sm text-slate-500">该分类暂无已上架资源。</p>
+        <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+          {hasActiveFilter ? "该分类下没有符合筛选条件的已上架资源，可尝试清除筛选。" : "该分类暂无已上架资源。"}
+        </p>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {assets.map((a) => (
@@ -112,31 +215,18 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
               title={a.title}
               summary={a.summary}
               kind={a.kind}
-              thumbUrl={firstPreviewImageUrl(a.preview)}
+              thumbUrl={firstPreviewImageUrl(previewById.get(a.id) ?? null)}
+              formats={a.formats}
             />
           ))}
         </div>
       )}
 
-      {totalPages > 1 && (
-        <nav aria-label="分页导航" className="flex flex-wrap items-center gap-2 text-sm">
-          {parsed.page > 1 && <a href={pageHref(parsed.page - 1)} className="rounded border border-slate-300 bg-white px-3 py-1">上一页</a>}
-          {pageNums.map((p, idx) => {
-            const prev = pageNums[idx - 1];
-            return (
-              <span key={p} className="flex items-center gap-2">
-                {prev !== undefined && p - prev > 1 && <span className="text-slate-400">…</span>}
-                {p === parsed.page ? (
-                  <span aria-current="page" className="rounded bg-slate-900 px-3 py-1 text-white">{p}</span>
-                ) : (
-                  <a href={pageHref(p)} className="rounded border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50">{p}</a>
-                )}
-              </span>
-            );
-          })}
-          {parsed.page < totalPages && <a href={pageHref(parsed.page + 1)} className="rounded border border-slate-300 bg-white px-3 py-1">下一页</a>}
-        </nav>
-      )}
+      <Pagination
+        page={parsed.page}
+        totalPages={totalPages}
+        makeHref={(p) => categoryBrowseHref(parsed.slugPath, { format, q, page: p })}
+      />
     </div>
   );
 }
