@@ -36,10 +36,18 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     asset_id: toJsonId(asset.id),
     slug: asset.slug,
     title: asset.title,
+    summary: asset.summary,
+    tags: asset.tags,
+    kind: asset.kind,
     status: asset.status,
     preview_status: asset.previewStatus,
     preview_fail_reason: asset.previewFailReason,
     version: Number(asset.version),
+    source_statement: asset.sourceStatement,
+    license_statement: asset.licenseStatement,
+    published_at: asset.publishedAt,
+    created_at: asset.createdAt,
+    updated_at: asset.updatedAt,
     files: asset.files.map((f) => ({
       variant: f.variantName,
       format: f.format,
@@ -49,7 +57,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     })),
     preview: asset.preview,
     categories: asset.categories.map((c) => c.category.slug),
-    reviews: asset.reviews,
+    reviews: asset.reviews.map((r) => ({
+      id: toJsonId(r.id),
+      decision: r.decision,
+      reason: r.reason,
+      reviewer: r.reviewer,
+      created_at: r.createdAt,
+    })),
     outbox: asset.outboxEvents.map((e) => ({
       id: Number(e.id),
       version: Number(e.version),
@@ -57,6 +71,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       status: e.status,
       retry_count: e.retryCount,
       last_error: e.lastError,
+      processed_at: e.processedAt,
+      created_at: e.createdAt,
     })),
   });
 }

@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.1（2026-12-30）
+- 版本：v1.2（2026-12-30）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（14 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -100,7 +100,14 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 ### 3.3 管理后台（网页入口）
 
 - 地址：**http://localhost:3000/admin/**（注意带尾斜杠；未带会 308 到 `/admin/`）。
-- 功能：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）；拖拽 `bundle.zip` 上传（自动推导 slug、勾选分类）→ 自动串起创建 → 上传 → 校验 → 每 2 秒轮询结果；一键发布、退回（填原因）、下架、状态筛选/关键词搜索、详情展开。
+- 功能（已对齐 P0 本地闭环契约）：
+  - 登录：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）。
+  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台 header、搜索框、`max-w-6xl` 容器与 footer**；后台采用独立 sticky 顶栏 + 「资源管理 / 上传新资源」双 Tab（`.adm-page` 容器最大宽 1400px）。
+  - 资源管理：状态统计卡片点击筛选（含「Outbox 待同步/异常」快捷筛选）、关键词搜索；表格含分类 chip、预览状态、`last_outbox` 缓存同步状态列（已同步 v / pending / failed 及 `retry_count` 与 `last_error`）；存在校验中或同步中记录时每 4 秒静默自动刷新。
+  - 审核操作：待审核一键「发布」；已上架提供「编辑」（弹窗改 `title/summary/tags`，调 `PATCH`，同事务 version+1 重发）与「重同步」（重发 `ASSET_UPDATED` 事件刷缓存）与「下架」；不再对已上架资源提供「退回」按钮；退回/下架改用页面内弹窗填写原因（替代 `window.prompt`）。
+  - `queued: false` 提示区分：仅对已上架发布/重发/下架且 `queued=false` 弹出琥珀色 `warn` 提示（事件已入库留 `pending`，补偿任务自动重投）；未上架资源 PATCH 返回的 `queued:false` 属正常（不发队列），提示普通保存成功。消息条固定吸顶可关闭（ok/info 6 秒自动消失，warn/err 手动关闭）。
+  - 结构化详情：展开面板展示摘要/标签/来源与授权声明/时间、文件清单表（变体/格式/大小/SHA-256 短哈希）、审核记录（含 `submit` 提交审核标签）、Outbox 最近 10 条事件表，原始 JSON 折叠在 `<details>` 内备查。
+  - 上传新资源：4 步可视化步骤条（创建草稿 → 上传 zip → 投递校验 → Worker 校验）、分类胶囊多选高亮（限 1–3 个，显示已选计数）、支持填写 `summary`（注明 Worker 校验时以 meta.json 为准）；校验通过后自动切回资源列表并展开该条详情。
 - 鉴权机制：中间件 `src/middleware.ts` 把 `admin_token`/`admin_csrf` Cookie 转为 `Authorization` 与 `X-CSRF-Token` 请求头，后端 `authorizeAdmin` 逻辑不变（IP 白名单 + 双令牌比对）；Cookie `Secure` 属性按请求是否 HTTPS 自动判断。
 - 隔离：页面带 `<meta name="robots" content="noindex, nofollow">`，`robots.txt` `Disallow: /admin/`。
 
@@ -183,10 +190,10 @@ COMMIT;
 | 方法 | 路径（带尾斜杠） | 请求体 / 说明 |
 |---|---|---|
 | `POST` / `GET` / `DELETE` | `/api/admin/session/` | 会话登录（body `{token, csrf_token}`，校验后写 httpOnly Cookie）/ 查询会话 / 退出 |
-| `POST` / `GET` | `/api/admin/assets/` | 创建 `{slug, title, kind('3d'/'2d'), category_slugs(1–3), tags, source_statement, license_statement}` 返回 `asset_id`；`GET` 支持 `status/q/limit` 列表筛选 |
+| `POST` / `GET` | `/api/admin/assets/` | 创建 `{slug, title, summary?, kind('3d'/'2d'), category_slugs(1–3), tags, source_statement, license_statement}` 返回 `asset_id`；`GET` 支持 `status/q/limit` 列表筛选，每项返回 `summary/tags/last_outbox`（最近一条 Outbox 的 `version/event_type/status/retry_count/last_error`） |
 | `POST` | `/api/admin/assets/:id/bundle/` | 整体上传 zip 字节（`Content-Type: application/zip`，≤50 MB，头两字节 `PK`），状态置 `uploaded` |
 | `POST` | `/api/admin/assets/:id/bundle/complete/` | 无 body；投递 BullMQ `validate-bundle` 任务，状态置 `validating` |
-| `GET` | `/api/admin/assets/:id/` | 返回详情：`status`、`preview_status`、`preview_fail_reason`、文件清单（sha256/字节）、`preview`、`categories`、`reviews`、`outbox` |
+| `GET` | `/api/admin/assets/:id/` | 返回详情：`status`、`preview_status`、`preview_fail_reason`、`summary`、`tags`、`kind`、`source_statement`、`license_statement`、`published_at/created_at/updated_at`、文件清单（sha256/字节）、`preview`、`categories`、`reviews`（精简字段）、`outbox`（含 `processed_at/created_at`） |
 | `PATCH` | `/api/admin/assets/:id/` | `{title?, summary?, tags?}`（至少一项）：未上架直接改字段（version 不变）；**已上架则同事务改字段 + 升 `version` + 写 `ASSET_UPDATED` outbox** |
 | `POST` | `/api/admin/assets/:id/validate/` | Worker 回调写校验结果（内部使用） |
 | `POST` | `/api/admin/assets/:id/review/` | `{decision:'publish'|'reject', reason?}`：`reviewed` 且预览就绪可首发（写 `ASSET_PUBLISHED`）；已 `published` 再次 publish 视为重发（写 `ASSET_UPDATED`，保留原 `published_at`）。响应含 `version, outboxId, queued`（`queued=false` 表示 Redis 投递失败但事件已入库待补偿） |
@@ -371,3 +378,4 @@ bundle.zip（解压后的目录结构）
 
 - v1.0（2026-12-30）：归并原架构纪要 v2.6、ADR-001 与 B4-00~06 契约文档为单一总文档；DDL 移至 `db/schema.sql`、`meta.json` Schema 移至 `config/meta.schema.json`（程序运行时直接读取，故作为机器文件单独保留）；收录实际已实现的 `/admin/` 网页后台、Cookie 会话与 BigInt 序列化修复；新增真实 DN65 PN10 PL-RF 法兰测试资源规格记录。旧文档已备份至 `/tmp/uisum-docs-backup-20261230`。
 - v1.1（2026-12-30）：本地闭环收口——`commitAssetEvent` 改原子自增 version + upsert + Redis 投递失败兜底（`queued:false`）；`handleSyncCache` 增加条件更新原子认领、动态读取 purge 配置、明确返回结果枚举；新增 `PATCH /api/admin/assets/:id/` 支持已发布资源改标题重发（`ASSET_UPDATED`）；补齐白名单与 sitemap 契约（非白名单 `/formats/<fmt>/` 404、筛选参数 noindex、sitemap 仅收非空有效落地页/分类）；新增公网搜索 `src/lib/search.ts` 与 `GET /api/search/`、首页/顶栏搜索框；新增 `pnpm verify:p0` 集成验证脚本并实跑 59 项断言全部通过。
+- v1.2（2026-12-30）：管理后台对齐 P0 本地闭环契约并做布局调优——新增 `SiteChrome` 使 `/admin` 不再嵌套前台 header/footer 与限宽容器；后台改「资源管理 / 上传新资源」双 Tab + 状态统计卡 + Outbox 同步状态列与异常筛选 + `queued:false` 补偿警告提示 + 编辑重发弹窗（`PATCH`）与已上架「重同步」+ 结构化详情面板（文件/审核/Outbox 替代表格内裸 JSON）+ 上传步骤条；后端列表接口补 `summary/tags/last_outbox`、详情接口补 `summary/tags/声明/时间` 字段、创建接口支持 `summary`。已通过 `pnpm typecheck`、单测、`next build`、Playwright 实机截图核对与临时资源接口实测（测试数据已清理）。

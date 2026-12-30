@@ -11,6 +11,7 @@ const createSchema = z.object({
   title: z.string().min(2).max(160),
   kind: z.enum(["3d", "2d"]),
   category_slugs: z.array(z.string()).min(1).max(3),
+  summary: z.string().max(1000).optional(),
   tags: z.array(z.string().min(1).max(40)).max(20),
   source_statement: z.string().min(1),
   license_statement: z.string().min(1),
@@ -38,25 +39,44 @@ export async function GET(request: Request) {
     include: {
       categories: { include: { category: true } },
       files: true,
+      outboxEvents: {
+        orderBy: { id: "desc" },
+        take: 1,
+        select: { version: true, eventType: true, status: true, retryCount: true, lastError: true },
+      },
     },
   });
 
   return apiOk(request, {
-    items: items.map((a) => ({
-      asset_id: toJsonId(a.id),
-      slug: a.slug,
-      title: a.title,
-      kind: a.kind,
-      status: a.status,
-      preview_status: a.previewStatus,
-      preview_fail_reason: a.previewFailReason,
-      version: Number(a.version),
-      categories: a.categories.map((c) => c.category.slug),
-      file_formats: [...new Set(a.files.map((f) => f.format))],
-      published_at: a.publishedAt,
-      updated_at: a.updatedAt,
-      created_at: a.createdAt,
-    })),
+    items: items.map((a) => {
+      const lastOutbox = a.outboxEvents[0];
+      return {
+        asset_id: toJsonId(a.id),
+        slug: a.slug,
+        title: a.title,
+        summary: a.summary,
+        tags: a.tags,
+        kind: a.kind,
+        status: a.status,
+        preview_status: a.previewStatus,
+        preview_fail_reason: a.previewFailReason,
+        version: Number(a.version),
+        categories: a.categories.map((c) => c.category.slug),
+        file_formats: [...new Set(a.files.map((f) => f.format))],
+        last_outbox: lastOutbox
+          ? {
+              version: Number(lastOutbox.version),
+              event_type: lastOutbox.eventType,
+              status: lastOutbox.status,
+              retry_count: lastOutbox.retryCount,
+              last_error: lastOutbox.lastError,
+            }
+          : null,
+        published_at: a.publishedAt,
+        updated_at: a.updatedAt,
+        created_at: a.createdAt,
+      };
+    }),
   });
 }
 
@@ -80,6 +100,7 @@ export async function POST(request: Request) {
     data: {
       slug: input.slug,
       title: input.title,
+      summary: input.summary ?? "",
       kind: toAssetKind(input.kind),
       tags: input.tags,
       sourceStatement: input.source_statement,
