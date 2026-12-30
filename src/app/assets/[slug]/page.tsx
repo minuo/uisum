@@ -165,17 +165,6 @@ export default async function AssetDetailPage({ params }: PageProps) {
               ))}
             </dl>
           </section>
-
-          <section className="space-y-2 rounded-2xl border border-[#f0f1f3] p-5 text-xs leading-relaxed text-[#6b7280]">
-            <h2 className="text-sm font-semibold text-ink">来源与授权</h2>
-            <p><span className="text-[#9ca3af]">来源：</span>{asset.sourceStatement}</p>
-            <p><span className="text-[#9ca3af]">授权：</span>{asset.licenseStatement}</p>
-            {asset.sourceUrl && (
-              <a href={asset.sourceUrl} rel="nofollow noopener" target="_blank" className="inline-block text-brand hover:underline">
-                查看原始出处 ↗
-              </a>
-            )}
-          </section>
         </div>
 
         {/* 右栏：吸顶下载面板 */}
@@ -228,6 +217,21 @@ export default async function AssetDetailPage({ params }: PageProps) {
                 </p>
               </div>
             </div>
+
+            <section aria-label="来源与授权" className="space-y-1.5 rounded-2xl border border-[#f0f1f3] bg-[#fafbfc] px-4 py-3.5 text-xs leading-relaxed text-[#6b7280]">
+              <div className="flex items-center justify-between">
+                <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <IconShield className="h-3.5 w-3.5 text-brand" /> 来源与授权
+                </h2>
+                {asset.sourceUrl && (
+                  <a href={asset.sourceUrl} rel="nofollow noopener" target="_blank" className="text-[11px] text-brand hover:underline">
+                    原始出处 ↗
+                  </a>
+                )}
+              </div>
+              <p><span className="text-[#9ca3af]">来源：</span>{asset.sourceStatement || "未填写"}</p>
+              <p><span className="text-[#9ca3af]">授权：</span><span className="font-medium text-[#3c4048]">{asset.licenseStatement || "未填写"}</span></p>
+            </section>
 
             {affiliateChannels.length > 0 && (
               <div className="space-y-2.5 rounded-2xl border border-[#f0f1f3] bg-white p-4">
