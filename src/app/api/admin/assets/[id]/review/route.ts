@@ -44,16 +44,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return apiOk(request, { asset_id: toJsonId(assetId), status: "rejected" });
   }
 
-  if (asset.status !== "reviewed" || !["ready", "degraded"].includes(asset.previewStatus)) {
+  const republish = asset.status === "published";
+  if (!["reviewed", "published"].includes(asset.status) || !["ready", "degraded"].includes(asset.previewStatus)) {
     return apiError(request, 409, "INVALID_STATE", "仅校验通过且预览就绪的资源可发布");
   }
 
-  const event = await commitAssetEvent(assetId, OUTBOX_EVENT.PUBLISHED, {
-    slug: asset.slug,
-    category_slugs: asset.categories.map((c) => c.category.slug),
-    formats: [...new Set(asset.files.map((f) => f.format))],
-    published_at: new Date().toISOString(),
-  });
+  const event = await commitAssetEvent(
+    assetId,
+    republish ? OUTBOX_EVENT.UPDATED : OUTBOX_EVENT.PUBLISHED,
+    {
+      slug: asset.slug,
+      category_slugs: asset.categories.map((c) => c.category.slug),
+      formats: [...new Set(asset.files.map((f) => f.format))],
+      published_at: asset.publishedAt?.toISOString() ?? new Date().toISOString(),
+    },
+  );
   await prisma.assetReview.create({ data: { assetId, decision: "publish", reviewer: "admin" } });
 
   return apiOk(request, { asset_id: toJsonId(assetId), status: "published", ...event });

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import whitelist from "../../../../config/facet-whitelist.json";
 
@@ -6,27 +7,39 @@ export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ format: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 function isWhitelisted(format: string): boolean {
   return whitelist.landing_pages.some((lp) => lp.filter === `formats = ${format}`);
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
   const { format } = await params;
-  const path = `/formats/${format}/`;
+  const filters = await searchParams;
+  const hasFilter = Object.keys(filters).length > 0;
   const indexable = isWhitelisted(format);
   return {
     title: `${format.toUpperCase()} 格式图纸与模型`,
-    alternates: { canonical: path },
-    robots: indexable ? { index: true, follow: true } : { index: false, follow: true },
+    alternates: { canonical: `/formats/${format}/` },
+    robots: indexable && !hasFilter ? { index: true, follow: true } : { index: false, follow: true },
   };
 }
 
-export default async function FormatLandingPage({ params }: PageProps) {
+export default async function FormatLandingPage({ params, searchParams }: PageProps) {
   const { format } = await params;
+  if (!isWhitelisted(format)) notFound();
+  const filters = await searchParams;
+  const q = typeof filters.q === "string" ? filters.q.trim() : "";
+
   const assets = await prisma.asset.findMany({
-    where: { status: "published", files: { some: { format } } },
+    where: {
+      status: "published",
+      files: { some: { format } },
+      ...(q
+        ? { OR: [{ title: { contains: q, mode: "insensitive" } }, { summary: { contains: q, mode: "insensitive" } }] }
+        : {}),
+    },
     select: { id: true, slug: true, title: true, summary: true },
     orderBy: { publishedAt: "desc" },
     take: 24,

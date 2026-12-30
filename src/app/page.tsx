@@ -1,38 +1,75 @@
+import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
+import { searchPublishedAssets } from "@/lib/search";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
-  const assets = await prisma.asset.findMany({
-    where: { status: "published" },
-    select: { id: true, slug: true, title: true, summary: true, kind: true, publishedAt: true, preview: { select: { sheets: true } } },
-    orderBy: { publishedAt: "desc" },
-    take: 24,
-  });
+interface PageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export async function generateMetadata({ searchParams }: PageProps): Promise<Metadata> {
+  const params = await searchParams;
+  const hasQuery = Boolean(params.q || params.format);
+  // 文档 §7：?q=、?format= 等搜索/筛选参数 noindex，canonical 回基础页。
+  return hasQuery
+    ? { alternates: { canonical: "/" }, robots: { index: false, follow: true } }
+    : { alternates: { canonical: "/" }, robots: { index: true, follow: true } };
+}
+
+export default async function HomePage({ searchParams }: PageProps) {
+  const params = await searchParams;
+  const q = typeof params.q === "string" ? params.q.trim() : "";
+  const format = typeof params.format === "string" ? params.format.trim() : "";
+  const isSearching = Boolean(q || format);
+
+  const assets = isSearching
+    ? await searchPublishedAssets({ q, format, take: 48 })
+    : await prisma.asset.findMany({
+        where: { status: "published" },
+        select: { id: true, slug: true, title: true, summary: true, kind: true, publishedAt: true },
+        orderBy: { publishedAt: "desc" },
+        take: 24,
+      }).then((rows) => rows.map((r) => ({ ...r, id: r.id.toString() })));
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">工业图纸与 3D 模型资料库</h1>
         <p className="mt-2 text-sm text-slate-600">全部免费、免登录下载；每个资源附格式、单位与几何参数，先看预览再决定。</p>
+        <form action="/" method="get" className="mt-4 flex max-w-xl gap-2">
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            placeholder="搜索型号或标准，如 DN65、PN10、法兰、轴承座…"
+            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500"
+          />
+          <button type="submit" className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white hover:bg-slate-700">搜索</button>
+          {isSearching && <a href="/" className="self-center text-xs text-slate-500 underline">清除</a>}
+        </form>
       </div>
+
+      {isSearching && (
+        <p className="text-sm text-slate-600">
+          {q ? <>关键词「{q}」</> : null}
+          {format ? <> 格式 {format.toUpperCase()}</> : null} 共找到 {assets.length} 个已上架资源。
+        </p>
+      )}
+
       {assets.length === 0 ? (
         <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-          暂无已上架资源。完成本地预处理与 Admin 审核后即可显示。
+          {isSearching ? "没有匹配的资源，试试标准号（如 HG/T 20592）或型号。" : "暂无已上架资源。完成本地预处理与 Admin 审核后即可显示。"}
         </p>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {assets.map((asset) => {
-            const sheets = (asset.preview?.sheets as Array<{ url: string }> | undefined) ?? [];
-            const cover = sheets[0]?.url;
-            return (
-              <a key={asset.id.toString()} href={`/assets/${asset.slug}/`} className="group rounded-lg border border-slate-200 bg-white p-3 transition hover:border-slate-400">
-                {cover && <img src={cover} alt={asset.title} className="mb-3 aspect-[4/3] w-full rounded object-cover" loading="lazy" />}
-                <h2 className="text-sm font-medium group-hover:underline">{asset.title}</h2>
-                <p className="mt-1 line-clamp-2 text-xs text-slate-500">{asset.summary}</p>
-              </a>
-            );
-          })}
+          {assets.map((asset) => (
+            <a key={asset.id.toString()} href={`/assets/${asset.slug}/`} className="group rounded-lg border border-slate-200 bg-white p-4 transition hover:border-slate-400">
+              <span className="mb-2 inline-block rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{asset.kind === "3d" ? "3D 模型" : "2D 图纸"}</span>
+              <h2 className="text-sm font-medium group-hover:underline">{asset.title}</h2>
+              <p className="mt-1 line-clamp-2 text-xs text-slate-500">{asset.summary}</p>
+            </a>
+          ))}
         </div>
       )}
     </div>

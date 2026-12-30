@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.0（2026-12-30）
+- 版本：v1.1（2026-12-30）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（14 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -85,6 +85,7 @@ pnpm build                   # next build
 pnpm db:migrate              # 对真实 psql 目标执行 db/schema.sql（本地 PGlite 首启已自动执行）
 pnpm preprocess <dir>        # 本地预校验 meta.json 并打 bundle.zip
 pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅产素材，上架走后台）
+pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：59 项断言，自动清理临时测试资源
 ```
 
 ### 3.2 本地配置与开发约定
@@ -136,7 +137,8 @@ pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅�
 已建索引：`title`/`summary` 的 `gin_trgm_ops` GIN、`to_tsvector('simple', ...)` GIN、`tags` GIN（顶部显式 `CREATE EXTENSION IF NOT EXISTS pg_trgm`）。
 
 - `pg_trgm`：中文 **≥3 字**子串与型号（如「六角法兰」「DN65」）走 GIN；2 字中文词（如「法兰」）构不出 3-gram，`ILIKE` 退化为顺序扫描（验证期几千条仍毫秒级，不装 zhparser）。
-- `to_tsvector('simple', ...)`：把中英混排里的英文/型号（`STEP`、`PL-RF`）拆成独立 token，**不对中文分词**。
+- `to_tsvector('simple', ...)`：把中英混排里的英文/型号（`STEP`、`PL-RF`）拆成独立 token，**不对中文分词**。SQL 中 `'simple'` 必须写成内联常量（Prisma `$queryRaw` 绑定参数会被推断为 `text` 导致 `to_tsvector(text, text) 42883` 错误）。
+- **公网搜索实现（`src/lib/search.ts` + `GET /api/search/`）**：仅查 `status='published'`；排序权重为 `title` ILIKE 包含（100）+ `slug` 包含（40）+ `summary` 包含（20）+ `similarity(title,q)*50` + simple tsvector 命中（30），解决 2 字中文词（如「法兰」）pg_trgm 相似度极低的问题；接口支持 `q`（≤100 字）与 `format`（`^[a-z0-9]{1,12}$`）。首页 `/?q=` 与顶栏全局搜索框直接渲染结果。
 
 ### 4.3 P2 积分扣减事务骨架（预留）
 
@@ -160,7 +162,7 @@ COMMIT;
 
 - `subject_id`：第一方 httpOnly Cookie，值 `anon:<uuid v4>`，`Path=/`、`SameSite=Lax`、`Max-Age=31536000`，`Secure` 按协议判断；作用域仅当前主机（禁 `.uisum.com`）。服务端只认 Cookie，绝不信任请求体/查询参数中的 `subject_id`。
 - 错误格式：`{"error":{"code":"...","message":"...","request_id":"..."}}`；所有 `/api/` 与 `/go/` 响应默认 `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow`。
-- **尾斜杠**：`next.config.ts` 设 `trailingSlash: true`，页面 URL 与 canonical/sitemap 统一带尾斜杠（无斜杠请求 308 到带斜杠）；Next 同样会把无尾斜杠 API 308 到带尾斜杠形式，因此站内链接、签名 URL、后台 fetch 统一使用带尾斜杠路径。
+- **尾斜杠**：`next.config.ts` 设 `trailingSlash: true`，页面 URL 与 canonical 统一带尾斜杠（无斜杠请求 308 到带斜杠）；Next 同样会把无尾斜杠 API 308 到带尾斜杠形式，因此站内链接、签名 URL、后台 fetch 统一使用带尾斜杠路径。**例外（带扩展名的路由）**：`sitemap.xml`、`sitemap-assets.xml`、`sitemap-categories.xml` 与 `robots.txt` 规范地址**不带尾斜杠**（Next 对 `.xml` 视为文件，带斜杠访问会 308 到不带斜杠）。
 
 ### 5.2 公网动态端点
 
@@ -172,6 +174,7 @@ COMMIT;
 2. **联盟跳转** `GET /go/:id/`：只查 Redis KV（`go:channel:<id>` → `{target_url_template, partner_tag}`），不查业务库；返回 `302`；页面侧联盟链接用 `rel="sponsored nofollow"`；未知 id 返回 404。
 3. **身份只读** `GET /api/subject/`：返回当前 `subject_id` 等（用于排查）。
 4. 文件服务（本地驱动）：`GET /api/blobs/private/?key=...&exp=...&sig=...`（验签 + 时效，无签名 403）；公开预览 `GET /preview/...`（对应存储 key）。
+5. **公开搜索** `GET /api/search/?q=<关键词>&format=<可选格式>`：无需登录，仅返回 `published` 资源摘要 `{q, format, total, items:[{slug,title,summary,kind,url,published_at}]}`（`url` 形如 `/assets/<slug>/`），下架立即不再出现。
 
 ### 5.3 Admin API（实际路径，全部需鉴权）
 
@@ -184,8 +187,9 @@ COMMIT;
 | `POST` | `/api/admin/assets/:id/bundle/` | 整体上传 zip 字节（`Content-Type: application/zip`，≤50 MB，头两字节 `PK`），状态置 `uploaded` |
 | `POST` | `/api/admin/assets/:id/bundle/complete/` | 无 body；投递 BullMQ `validate-bundle` 任务，状态置 `validating` |
 | `GET` | `/api/admin/assets/:id/` | 返回详情：`status`、`preview_status`、`preview_fail_reason`、文件清单（sha256/字节）、`preview`、`categories`、`reviews`、`outbox` |
+| `PATCH` | `/api/admin/assets/:id/` | `{title?, summary?, tags?}`（至少一项）：未上架直接改字段（version 不变）；**已上架则同事务改字段 + 升 `version` + 写 `ASSET_UPDATED` outbox** |
 | `POST` | `/api/admin/assets/:id/validate/` | Worker 回调写校验结果（内部使用） |
-| `POST` | `/api/admin/assets/:id/review/` | `{decision:'publish'|'reject', reason?}`：仅 `reviewed` 且预览就绪可 publish；publish 在事务内升 `version` 并写 `ASSET_PUBLISHED` outbox |
+| `POST` | `/api/admin/assets/:id/review/` | `{decision:'publish'|'reject', reason?}`：`reviewed` 且预览就绪可首发（写 `ASSET_PUBLISHED`）；已 `published` 再次 publish 视为重发（写 `ASSET_UPDATED`，保留原 `published_at`）。响应含 `version, outboxId, queued`（`queued=false` 表示 Redis 投递失败但事件已入库待补偿） |
 | `POST` | `/api/admin/assets/:id/unpublish/` | `{reason?}`：`status=unpublished`、`version+1`，同事务写 `ASSET_UNPUBLISHED` outbox |
 | `POST` | `/api/admin/redirects/` | `{from_path, to_path, note?}` 登记 301 |
 | `GET` | `/api/admin/categories/` | 分类列表（后台下拉用） |
@@ -198,7 +202,7 @@ draft --上传 bundle--> uploaded --complete--> validating --Worker 通过--> re
                                 |           Worker 失败               publish 之外
                                 |                v                  reject v
                                 +----重传---- rejected <--------- rejected
-published --unpublish--> unpublished
+published --PATCH 改标题/再次 publish(ASSET_UPDATED)--> published --unpublish--> unpublished
 ```
 
 ---
@@ -208,15 +212,20 @@ published --unpublish--> unpublished
 1. **事件格式**（表 `asset_publish_outbox`，`payload JSONB`）：
    - `event_type`：`ASSET_PUBLISHED` / `ASSET_UPDATED` / `ASSET_UNPUBLISHED`；状态：`pending/processing/processed/failed`。
    - `payload`：`{slug, category_slugs, formats, published_at}`（最小必要路径计算字段）。
-2. **投递与幂等**：
-   - 发布事务内 `UPDATE assets(version+1)` + `INSERT INTO asset_publish_outbox ... ON CONFLICT (asset_id, version) DO NOTHING` → `COMMIT` 后 `queue.add('sync-cache', {outboxId}, {jobId})`。
+2. **投递与幂等**（`src/lib/outbox.ts` `commitAssetEvent`）：
+   - 发布/重发事务内 `UPDATE assets SET version = version + 1 ...`（SQL 原子自增返回新版本，避免并发读旧值撞唯一键）+ outbox 按 `(asset_id, version)` **upsert（等价 `ON CONFLICT DO NOTHING`）** → `COMMIT` 后 `queue.add('sync-cache', {outboxId}, {jobId, attempts:3, backoff})`。
+   - **Redis 瞬断保护**：事务提交后 `queue.add` 若抛错，`commitAssetEvent` 捕获并返回 `queued:false`（绝不回滚已提交业务事务、不让 API 报 500），outbox 留 `pending` 由补偿兜底。
    - **BullMQ 5 陷阱**：自定义 `jobId` 不能含冒号（或必须恰好 3 段），统一用 `sync:<assetId>:<version>`（3 段）与 `retry:<outboxId>:<timestamp>`（3 段）。
-   - Worker 消费：置 `processing`；若已存在**更高版本**的 `processed` 记录则跳过旧事件；成功置 `processed` 并记 `processed_at`，失败置 `failed`、`retry_count+1`、`last_error` 并退避重试。
-   - **补偿**：每 5 分钟 BullMQ Repeat Job 扫 `status IN ('pending','failed') AND created_at < now() - interval '2 minutes'`，用带时间戳的 `jobId: retry:${outbox.id}:${Date.now()}` 重新投递（绕开已完成任务去重）；`retry_count >= 5` 停止自动补偿。
-3. **缓存失效进程边界**：独立 BullMQ Worker 进程**不可直接调用 `revalidatePath()`**。验证期本地以回源动态渲染生效（`next start` 下页面动态返回最新数据）；正式上 CDN 后让 **CDN 成为唯一页面缓存层**，Worker 负责更新 sitemap 分片（`lastmod` 用真实 `published_at`）并调 CDN purge，页面回源重生。将来若启用 Next.js 进程内 ISR 缓存，Worker 调受鉴权内部端点 `/api/internal/revalidate`。
-4. **两项 P0 集成验证**：
-   - 验证 ①（幂等与补偿）：发布资源 → 改标题重发（version+1）→ 重放同 `(asset_id, version)` 3 次无副作用 → 模拟投递失败留 `pending`、5 分钟补偿自动 `processed` → 模拟 CDN purge 失败置 `failed` 并退避重试。
-   - 验证 ②（白名单与 sitemap）：发布命中白名单（如 `formats=stl`）的资源 → 列表与 `/formats/stl/` 可访问且 sitemap 含 URL；发布非白名单 facet 组合 → 不生成落地页；下架 → sitemap 移除；检查 robots、self canonical。
+   - Worker 消费（`handleSyncCache`）：先查 `processed` 直接返回 `skipped_processed`（重放零 purge）；若存在**更高版本** `processed` 记录则直接标记收敛为 `skipped_superseded`（不重复 purge）；否则用条件更新 `status IN ('pending','failed') → 'processing'` **原子认领**（防补偿与 BullMQ 重试并发双跑，`claimed.count=0` 即跳过）；成功置 `processed` 记 `processed_at` 并清空 `last_error`，失败置 `failed`、`retry_count+1`、`last_error` 并向上抛出供 BullMQ 退避重试。
+   - **补偿**（`compensatePendingOutbox`）：每 5 分钟 BullMQ Repeat Job 扫 `status IN ('pending','failed') AND retry_count < 5 AND created_at < now() - interval '2 minutes'`，用 `jobId: retry:${outbox.id}:${Date.now()}` 重新投递（绕开已完成任务去重）；`retry_count >= 5` 停止自动补偿。函数支持可选 `{ olderThanMs, assetId }` 参数供集成测试隔离扫描（默认行为不变）。
+   - CDN purge 端点与 Token 在 `purgePaths` 内**动态读取 `process.env`**，改配置或测试切换端点无需重启 Worker。
+3. **缓存失效进程边界**：独立 BullMQ Worker 进程**不可直接调用 `revalidatePath()`**。验证期本地以回源动态渲染生效（`next start` 下页面动态返回最新数据）；正式上 CDN 后让 **CDN 成为唯一页面缓存层**，Worker 负责更新 sitemap 快照（`.data/sitemaps/`，前台 sitemap 路由本身直读 PG 实时输出）并调 CDN purge（`POST {paths}`，Bearer Token），页面回源重生。将来若启用 Next.js 进程内 ISR 缓存，Worker 调受鉴权内部端点 `/api/internal/revalidate`。
+4. **P0 集成验证（已脚本化并实测通过：`pnpm verify:p0` → `src/scripts/verify-p0.ts`）**：
+   - 覆盖链路：真实上传 `.data/seed/dn65-pn10-flange.bundle.zip` → 在线 Worker 校验为 `reviewed` → 在线 Worker 消费首发/重发/下架事件至 `processed`；进程内配合假 CDN HTTP 服务做确定性故障注入；测试结束 `finally` 删除临时资源级联记录与临时 zip（共享 `asset_blobs` 与原资源 ID 1/34 保留不动）。
+   - 验证 ①（幂等与补偿）：发布 → PATCH 改标题重发（version 恰好 +1、详情页立即更新）→ 重放已 `processed` 事件 3 次 0 次 purge、version 与 outbox 行数不变 → 模拟 Redis 投递失败返回 `queued:false` 且留 `pending` → 补偿重投（3 段 `retry:` jobId）经真实 BullMQ + 在线 Worker 变 `processed` → purge 路径含详情页、`/formats/stl/`、分类页、sitemap → 模拟 CDN 500 置 `failed`/`retry_count=1`/`last_error`，恢复 200 后重试成功清空错误 → `retry_count=5` 不再补偿 → 存在更高版本 `processed` 时旧事件 `skipped_superseded`。
+   - 验证 ②（白名单与 sitemap）：`/formats/stl/` 200、含新资源、index + self canonical，且在 `sitemap-categories.xml` 与 `sitemap-assets.xml` 中；空落地页 `/formats/dxf/` 不在 sitemap；非白名单 `/formats/obj/` 返回 **404**；筛选参数 `/formats/stl/?material=304` 返回 200 但 `noindex, follow` 且 canonical 回 `/formats/stl/`；robots.txt 禁抓 `/api/`、`/go/`、`/admin/` 且 sitemap 地址正确；详情页含 `BreadcrumbList` 且**不含 `3DModel`**；下架后详情 404、sitemap 移除、格式列表移除、公开搜索归 0、下载闸门 409。
+   - 公网搜索附带断言：唯一编号精确命中 1 条、中文「法兰」命中、`dn65` 小写命中大写 `DN65`、首页 `/?q=` 结果展示且带 `noindex, follow`。
+   - **最近实测**：2026-12-30 本地实跑 **59 项断言全部通过**；`pnpm typecheck` 与 `pnpm test`（7 个单测）通过；验证后库内仅剩原 ID 1、ID 34 两条资源与 2 条已 `processed` Outbox。
 
 ---
 
@@ -231,11 +240,11 @@ published --unpublish--> unpublished
 | 分类归档 | `/categories/<slug>/`，最多两层 `/categories/<parent>/<child>/` | index，self canonical |
 | 分页 | `/categories/<slug>/page/2/` | index，self canonical，不 noindex |
 | 搜索/筛选参数 | `?q=`、`?format=` 等 | noindex + canonical 回基础页 |
-| facet 落地页 | `/formats/<fmt>/`（受 `config/facet-whitelist.json` 白名单控制） | 仅白名单内 index |
+| facet 落地页 | `/formats/<fmt>/`（受 `config/facet-whitelist.json` 白名单控制） | 仅白名单内且无筛选参数时 index；**非白名单返回 404**；带筛选参数（如 `?material=`、`?q=`）时 `noindex, follow` 且 canonical 回 `/formats/<fmt>/` |
 | 下载与跳转 | `/api/assets/:id/download/`、`/go/:id/` | `Disallow: /api/`、`/go/` + `noindex` |
 
 - **结构化数据**：详情页常驻 `BreadcrumbList`；**验证期无 GLB，绝不输出 `schema.org/3DModel`**（V1.1 有 `.glb` 预览时才条件输出，`contentUrl` 须指向 `.glb` 后缀）。
-- **Sitemap**：`sitemap.xml`（index）+ 分块 `sitemap-assets.xml`（每 1 万条一块）+ `sitemap-categories.xml`；增量维护，`lastmod` 用真实时间；不做 `WebSite + SearchAction`。
+- **Sitemap**：`sitemap.xml`（index）+ 分块 `sitemap-assets.xml`（每 1 万条一块）+ `sitemap-categories.xml`；增量维护，`lastmod` 用真实 `published_at`；**只收录 `published` 资源、有已上架资源的分类（含父级路径）及有已上架对应格式资源的非空 facet 落地页**，下架即实时移除；不做 `WebSite + SearchAction`。
 
 ---
 
@@ -361,3 +370,4 @@ bundle.zip（解压后的目录结构）
 ## 修订记录
 
 - v1.0（2026-12-30）：归并原架构纪要 v2.6、ADR-001 与 B4-00~06 契约文档为单一总文档；DDL 移至 `db/schema.sql`、`meta.json` Schema 移至 `config/meta.schema.json`（程序运行时直接读取，故作为机器文件单独保留）；收录实际已实现的 `/admin/` 网页后台、Cookie 会话与 BigInt 序列化修复；新增真实 DN65 PN10 PL-RF 法兰测试资源规格记录。旧文档已备份至 `/tmp/uisum-docs-backup-20261230`。
+- v1.1（2026-12-30）：本地闭环收口——`commitAssetEvent` 改原子自增 version + upsert + Redis 投递失败兜底（`queued:false`）；`handleSyncCache` 增加条件更新原子认领、动态读取 purge 配置、明确返回结果枚举；新增 `PATCH /api/admin/assets/:id/` 支持已发布资源改标题重发（`ASSET_UPDATED`）；补齐白名单与 sitemap 契约（非白名单 `/formats/<fmt>/` 404、筛选参数 noindex、sitemap 仅收非空有效落地页/分类）；新增公网搜索 `src/lib/search.ts` 与 `GET /api/search/`、首页/顶栏搜索框；新增 `pnpm verify:p0` 集成验证脚本并实跑 59 项断言全部通过。

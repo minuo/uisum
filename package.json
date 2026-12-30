@@ -14,7 +14,8 @@
     "db:migrate": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/schema.sql",
     "db:local": "tsx src/scripts/local-pg.ts",
     "preprocess": "tsx src/scripts/preprocess.ts",
-    "seed:flange": "tsx src/scripts/seed-flange-dn65.ts"
+    "seed:flange": "tsx src/scripts/seed-flange-dn65.ts",
+    "verify:p0": "tsx src/scripts/verify-p0.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
