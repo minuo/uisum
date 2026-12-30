@@ -11,9 +11,10 @@
     "test": "vitest run",
     "worker": "tsx src/worker/index.ts",
     "prisma:generate": "prisma generate",
-    "db:migrate": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f specs/B4-01-schema.sql",
+    "db:migrate": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/schema.sql",
     "db:local": "tsx src/scripts/local-pg.ts",
-    "preprocess": "tsx src/scripts/preprocess.ts"
+    "preprocess": "tsx src/scripts/preprocess.ts",
+    "seed:flange": "tsx src/scripts/seed-flange-dn65.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
@@ -32,10 +33,12 @@
     "@electric-sql/pglite": "0.6.4",
     "@electric-sql/pglite-socket": "0.3.5",
     "@tailwindcss/postcss": "4.3.5",
+    "@types/earcut": "^3.2.4",
     "@types/node": "22.19.15",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@types/yauzl": "2.10.3",
+    "earcut": "^3.3.0",
     "prisma": "6.19.3",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.18",

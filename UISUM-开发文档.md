@@ -1,0 +1,363 @@
+# UISUM 开发文档（唯一人读基线）
+
+- 版本：v1.0（2026-12-30）
+- 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
+- **代码运行时读取的机器格式文件（保留，不并入 md）**：
+  - `db/schema.sql`：PostgreSQL 16 完整 DDL（14 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
+  - `config/meta.schema.json`：`meta.json` 的 JSON Schema（Draft 2020-12），本地预处理预校验与 Worker 服务端校验都直接读取它（由 `src/lib/meta-schema.ts` 加载）。
+  - `prisma/schema.prisma`：Prisma 客户端映射（与 `db/schema.sql` 对齐，禁 `db push`）。
+  - `config/facet-whitelist.json`：可索引 facet 落地页白名单。
+
+---
+
+## 1. 项目定位与边界
+
+面向单人运营的工业图纸（3D 模型 / 2D 图纸）资源分享下载站。
+
+- **核心流程**：管理员用本地预处理工具批量生成必要预览与元数据、打包 `bundle.zip`，经服务端校验与人工审核上架；用户从搜索引擎进入，通过静态预览与技术参数确认细节后，经统一下载闸门获取私有桶原文件。
+- **商业演进**：前期全站免费免登录下载，以广告/联盟变现并积累长尾流量；后期对部分高价值资源叠加积分闸门，积分由广告奖励、任务与联盟返利等服务端回调发放（未来可购买积分）。
+- **核心约束**：运营极简、服务端零渲染、SEO 友好、原文件私有桶 + 短时签名凭证保护、下载入口预留积分扣减能力、合规文本在首个对外正式资源上架前就位。
+- **内容纪律**：准确性优先于数量与速度，不设数量 KPI；来源不可追溯、授权不明、产物契约不完整或元数据不一致一律退回。内部口号「单兵作战、内容为王、先免费引流、后积分变现」以上述口径为准。
+
+**明确不做（P0）**：付费商品、购物车、订单、支付网关、卖家店铺与分账、订阅会员、密码用户系统、服务端 CAD 转码/渲染（Blender headless / PythonOCC / ODA）、3D 测量/剖切/爆炸图。
+
+| 阶段 | 范围 |
+|---|---|
+| P0 | 静态/回源前台 + CDN；匿名免费下载闭环、`subject_id`、统一闸门、`/go/` 联盟跳转、下载日志；`AssetBundle` 契约、Admin 上传校验与审核流；URL/SEO 契约与两项集成验证 |
+| P1 | 广告/联盟数据看板、多维筛选增强、防刷限速与配额、带宽与抓取统计、白名单扩展（资源 > 500 时评估 Meilisearch） |
+| P2 | 积分下载（`credit_ledger` 流水、`credit_balance` 快照、幂等扣减、`download_grants`、AdMob/AdSense SSV 服务端回调、轻账号 magic link 与 `anon→usr` 身份合并、积分规则页） |
+| P3 | 积分购买、企业授权、格式互转、参数化配置、插件/开放 API（积分不可提现、不与法币兑换、不可转让） |
+
+---
+
+## 2. 现行极简架构（ADR-001 口径，覆盖早期方案中的 Python/Meilisearch 等选型）
+
+### 2.1 架构减法对照
+
+| 议题 | 现行方案（执行口径） | 加回条件 |
+|---|---|---|
+| 全栈与 Worker | **单仓 TypeScript**：Next.js 15（App Router）+ BullMQ 5 Worker，共享 `prisma/schema.prisma` 与 TS 类型（不用 Python/Celery） | 无需加回 |
+| 杀毒 | 本地预处理机按需杀毒 + 服务端 magic number / 扩展名白名单 + 私有桶（**不部署 ClamAV**，省 1–1.5 GB 常驻内存） | 开放用户投稿 |
+| 搜索与筛选 | **PostgreSQL 兼任主库与检索**（`pg_trgm` + `to_tsvector('simple')` + GIN）；不部署 Meilisearch、不做每日对账 | 资源数 > 500 或筛选成为热点 |
+| 有状态存储（生产） | 托管 PostgreSQL（同区域、自带快照）+ 云对象存储 OSS/COS/R2；计算节点无状态 | 无需加回 |
+| 预览产物 | 3D：4 张转台 WebP；2D：PDF + 低分辨率首屏图；**验证期彻底禁收 GLB 预览与 SVG**（不写 GLB 解析、SVG 消毒、`<model-viewer>`、`3DModel` 分支；DDL 预留列保留） | V1.1（有稳定自然流量与收入后） |
+| 上传与日志 | 整体上传 `bundle.zip`（≤50 MB），下载日志同步单条 INSERT | 开放投稿 / 日下载上千 |
+| 运维 | 最小 CI（typecheck + test + build）、托管库快照、配置入 Git | 出现真实流量与收入 |
+| 本地开发（无 Docker） | 本机 `PGlite`（WASM PG + 协议代理，`pnpm db:local`）+ 本机 `redis-server`（仅开发，生产仍用托管 PG） | — |
+
+### 2.2 不可减的 5 条地基
+
+1. URL 契约、规范主机、self canonical、robots / sitemap 结构；
+2. 下载闸门 `canDownload` + `subject_id` Cookie 抽象 + 原文件私有桶（绝不出公开直链）；
+3. `assets.version` 与 `asset_publish_outbox` 的 `(asset_id, version)` 幂等锚点；
+4. `asset_blobs.sha256` 内容哈希寻址与 `meta.json` 规格；
+5. 合规文本（授权声明、侵权投诉与下架、隐私与 Cookie 告知）在正式资源上架前就位。
+
+### 2.3 读写链路
+
+- **上架（写）**：本地预处理产 `bundle.zip` → Admin 创建/上传/触发校验 → BullMQ Worker 9 步校验写 `asset_blobs`/`asset_files`/`asset_previews` → `reviewed` → 人工发布（事务内更新 `assets` + 写 `asset_publish_outbox`）→ 事务后投 BullMQ → 更新 sitemap / CDN purge。
+- **下载（读）**：页面点击下载 → `GET /api/assets/:id/download/` → Redis 双维限流 → PG 校验状态与私有桶 `scan_status` → `canDownload` 闸门 → 写凭证与签名 URL → 浏览器/前端跳转签名 URL 获取原文件。
+
+---
+
+## 3. 本地开发运行手册
+
+### 3.1 环境与启动顺序
+
+本机为 Intel Mac、无 Docker（Homebrew 已停供 x86_64 预编译包），故本地数据库用纯 npm 的 PGlite：
+
+```bash
+# 0. 依赖与环境文件（首次）
+pnpm install
+cp .env.example .env.local   # 仓库本地已配好 .env.local（勿提交）
+
+# 1. 启动四个常驻服务（按依赖顺序）
+pnpm db:local                # PGlite PostgreSQL，127.0.0.1:5432，数据在 .data/pgdata，首启自动执行 db/schema.sql
+redis-server --port 6379 --save "" --appendonly no   # Redis 6379
+pnpm start                   # 需先 pnpm build；Next.js 监听 3000
+# 或开发热更新：pnpm dev（注意首次会清理 .next）
+set -a && source .env.local && set +a && pnpm worker  # BullMQ Worker（独立终端）
+
+# 2. 常用命令
+pnpm typecheck               # tsc --noEmit
+pnpm test                    # vitest 核心单测
+pnpm build                   # next build
+pnpm db:migrate              # 对真实 psql 目标执行 db/schema.sql（本地 PGlite 首启已自动执行）
+pnpm preprocess <dir>        # 本地预校验 meta.json 并打 bundle.zip
+pnpm seed:flange             # 重新生成 DN65 PN10 法兰测试素材（仅产素材，上架走后台）
+```
+
+### 3.2 本地配置与开发约定
+
+- `.env.local` 中 `DATABASE_URL` 带 `&pgbouncer=true`（禁用 Prisma 命名 prepared statement，规避 PGlite 重启后的 `42P05` 错误）；PGlite 并发上限已设为 10。
+- `.env.local` 中存储驱动 `STORAGE_DRIVER=local`：私有文件落 `.data` 下，签名 URL 指向本站 `/api/blobs/private/`（HMAC 签名、10 分钟有效）；公开预览图经 `/preview/...` 提供。生产切 SigV4 对象存储。
+- **开发阶段管理端 Token 约定（用户明确）**：开发阶段不修改 token 值，开发与测试登录管理端直接使用当前值：
+  - `ADMIN_API_TOKEN` = `replace-with-admin-token`
+  - `ADMIN_CSRF_TOKEN` = `replace-with-csrf-token`
+  - `ADMIN_IP_ALLOWLIST` = `127.0.0.1`（本地白名单）
+
+### 3.3 管理后台（网页入口）
+
+- 地址：**http://localhost:3000/admin/**（注意带尾斜杠；未带会 308 到 `/admin/`）。
+- 功能：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）；拖拽 `bundle.zip` 上传（自动推导 slug、勾选分类）→ 自动串起创建 → 上传 → 校验 → 每 2 秒轮询结果；一键发布、退回（填原因）、下架、状态筛选/关键词搜索、详情展开。
+- 鉴权机制：中间件 `src/middleware.ts` 把 `admin_token`/`admin_csrf` Cookie 转为 `Authorization` 与 `X-CSRF-Token` 请求头，后端 `authorizeAdmin` 逻辑不变（IP 白名单 + 双令牌比对）；Cookie `Secure` 属性按请求是否 HTTPS 自动判断。
+- 隔离：页面带 `<meta name="robots" content="noindex, nofollow">`，`robots.txt` `Disallow: /admin/`。
+
+### 3.4 Git
+
+- 远程：GitHub 私有仓库 `git@github.com:minuo/uisum.git`（https://github.com/minuo/uisum）。
+- 忽略项：`node_modules/`、`.next/`、`.next-*/`、`.data/`、`.env.local`、`.workbuddy/` 等不入仓。
+
+---
+
+## 4. 数据模型与检索
+
+### 4.1 14 张表概览（详细字段与约束以 `db/schema.sql` 为唯一事实源）
+
+| 表 | 职责与关键约束 |
+|---|---|
+| `assets` | 主表：`slug` 唯一、`kind('3d'/'2d')`、`status`、`preview_status`、`preview_fail_reason`、`credit_price INT DEFAULT 0`、`version BIGINT`、`tags TEXT[]`、`meta JSONB`、`source_statement`/`license_statement`/`source_url`、`search_dirty` |
+| `asset_blobs` | **物理对象层**：`sha256` 全局唯一、哈希寻址 `storage_key`、`bucket_kind('private'/'public')`、`byte_size`、`scan_status` |
+| `asset_files` | **逻辑挂载层**：`asset_id` + `variant_name` + `blob` 外键引用 `asset_blobs`（允许多资源复用同一文件哈希而不冲突） |
+| `asset_previews` | 预览回写：`sheets JSONB`（4 张图 URL/尺寸/字节/sha256）、`pdf_key`、`glb_key`（V1.1 预留）、`status`、`fail_reason` |
+| `asset_reviews` | 审核留痕：`decision('publish'/'reject')`、`reason`、`reviewer`、`created_at` |
+| `categories` / `asset_categories` | 分类树（`slug` 如 `mechanical/flanges`，`parent_id`、`depth` 1–2）与多对多挂载（1–3 个分类） |
+| `url_redirects` | 301 映射表（`from_path` 禁通配、`http_status=301`），路由变更先登记再改代码 |
+| `asset_publish_outbox` | 事务性 Outbox（原名 `asset_search_outbox` 已弃用）：`UNIQUE(asset_id, version)`、`event_type`、`status('pending'/'processing'/'processed'/'failed')`、`retry_count`、`last_error` |
+| `download_grants` | 下载凭证：`token` 唯一、`expires_at`、`consumed_at`、幂等键唯一 |
+| `download_logs` | 下载日志：`status('issued'/'consumed'/'denied')`、`denial_reason`、`bytes_out`、`ip_hash`（带盐单向哈希） |
+| `subject_aliases` | P2 匿名→注册用户身份合并映射 |
+| `credit_ledger` / `credit_balance` | P2 积分流水（应用层只 INSERT，`idempotency_key` 唯一）与余额快照（P0 只建表不写） |
+
+**Prisma 使用纪律**：禁用 `prisma db push` 覆盖 DDL；DDL 中枚举采用 `TEXT + CHECK`，因此 Prisma 字段映射为 `String`（避免 Prisma 生成不存在的 `public.XXX` PG ENUM 类型报 `42704`）。代码内统一从 `src/lib/kinds.ts` 取常量。API 序列化统一走 `apiOk`（内部 `toJsonSafe` 把 BigInt 转 Number，防 500）。
+
+### 4.2 PostgreSQL 中英混排检索边界
+
+已建索引：`title`/`summary` 的 `gin_trgm_ops` GIN、`to_tsvector('simple', ...)` GIN、`tags` GIN（顶部显式 `CREATE EXTENSION IF NOT EXISTS pg_trgm`）。
+
+- `pg_trgm`：中文 **≥3 字**子串与型号（如「六角法兰」「DN65」）走 GIN；2 字中文词（如「法兰」）构不出 3-gram，`ILIKE` 退化为顺序扫描（验证期几千条仍毫秒级，不装 zhparser）。
+- `to_tsvector('simple', ...)`：把中英混排里的英文/型号（`STEP`、`PL-RF`）拆成独立 token，**不对中文分词**。
+
+### 4.3 P2 积分扣减事务骨架（预留）
+
+```sql
+BEGIN;
+INSERT INTO credit_ledger(subject_id, delta, reason, ref_id, idempotency_key)
+VALUES ($1, -$price, 'download_spend', $asset_id, $key)
+ON CONFLICT (idempotency_key) DO NOTHING RETURNING id;   -- 无返回 = 重复请求，直接取原凭证
+UPDATE credit_balance SET balance = balance - $price, updated_at = now()
+WHERE subject_id = $1 AND balance >= $price;              -- 余额不足回滚（402）
+INSERT INTO download_grants(token, asset_id, subject_id, idempotency_key, expires_at)
+VALUES ($token, $asset_id, $1, $key, now() + interval '10 minutes');
+COMMIT;
+```
+
+---
+
+## 5. 接口契约
+
+### 5.1 通用约定
+
+- `subject_id`：第一方 httpOnly Cookie，值 `anon:<uuid v4>`，`Path=/`、`SameSite=Lax`、`Max-Age=31536000`，`Secure` 按协议判断；作用域仅当前主机（禁 `.uisum.com`）。服务端只认 Cookie，绝不信任请求体/查询参数中的 `subject_id`。
+- 错误格式：`{"error":{"code":"...","message":"...","request_id":"..."}}`；所有 `/api/` 与 `/go/` 响应默认 `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow`。
+- **尾斜杠**：`next.config.ts` 设 `trailingSlash: true`，页面 URL 与 canonical/sitemap 统一带尾斜杠（无斜杠请求 308 到带斜杠）；Next 同样会把无尾斜杠 API 308 到带尾斜杠形式，因此站内链接、签名 URL、后台 fetch 统一使用带尾斜杠路径。
+
+### 5.2 公网动态端点
+
+1. **下载闸门** `GET /api/assets/:id/download/`
+   - 参数：query `variant`（可选，取 `asset_files.variant_name`）、Cookie `subject_id`、Header `Idempotency-Key`（可选，P2 防重复扣分）。
+   - 顺序：Redis 限流（每 IP 60 次/小时、每 subject 50 次免费下载/天，超限 429 `RATE_LIMITED` 带 `Retry-After`）→ `status='published'` 且预览就绪（否则 409 `ASSET_NOT_PUBLISHED`）→ 私有桶 `scan_status='clean'` 变体（否则 404 `VARIANT_NOT_FOUND`）→ `canDownload`（P0 恒放行，P2 按 `credit_price` 分流）→ 生成凭证（10 分钟有效）并签发 10 分钟签名 URL → 同步单条写 `download_logs(status='issued')`。
+   - 200 响应：`asset_id, slug, download_url, expires_in(600), grant_token, filename, format, byte_size, sha256`。
+   - 主要错误：400 `INVALID_PARAM`、404 `ASSET_NOT_FOUND`、404 `VARIANT_NOT_FOUND`、409 `ASSET_NOT_PUBLISHED`、429 `RATE_LIMITED`、402 `CREDIT_INSUFFICIENT`（P2）、500 `SIGNING_FAILED`（不回退公开直链）。
+2. **联盟跳转** `GET /go/:id/`：只查 Redis KV（`go:channel:<id>` → `{target_url_template, partner_tag}`），不查业务库；返回 `302`；页面侧联盟链接用 `rel="sponsored nofollow"`；未知 id 返回 404。
+3. **身份只读** `GET /api/subject/`：返回当前 `subject_id` 等（用于排查）。
+4. 文件服务（本地驱动）：`GET /api/blobs/private/?key=...&exp=...&sig=...`（验签 + 时效，无签名 403）；公开预览 `GET /preview/...`（对应存储 key）。
+
+### 5.3 Admin API（实际路径，全部需鉴权）
+
+鉴权：IP 白名单（`127.0.0.1` 等）+ 请求头 `Authorization: Bearer <token>` 与 `X-CSRF-Token: <csrf>`（网页后台用会话 Cookie 由中间件自动注入）。未授权返回 401 `ADMIN_UNAUTHORIZED`，IP 非白名单 403 `ADMIN_FORBIDDEN`。
+
+| 方法 | 路径（带尾斜杠） | 请求体 / 说明 |
+|---|---|---|
+| `POST` / `GET` / `DELETE` | `/api/admin/session/` | 会话登录（body `{token, csrf_token}`，校验后写 httpOnly Cookie）/ 查询会话 / 退出 |
+| `POST` / `GET` | `/api/admin/assets/` | 创建 `{slug, title, kind('3d'/'2d'), category_slugs(1–3), tags, source_statement, license_statement}` 返回 `asset_id`；`GET` 支持 `status/q/limit` 列表筛选 |
+| `POST` | `/api/admin/assets/:id/bundle/` | 整体上传 zip 字节（`Content-Type: application/zip`，≤50 MB，头两字节 `PK`），状态置 `uploaded` |
+| `POST` | `/api/admin/assets/:id/bundle/complete/` | 无 body；投递 BullMQ `validate-bundle` 任务，状态置 `validating` |
+| `GET` | `/api/admin/assets/:id/` | 返回详情：`status`、`preview_status`、`preview_fail_reason`、文件清单（sha256/字节）、`preview`、`categories`、`reviews`、`outbox` |
+| `POST` | `/api/admin/assets/:id/validate/` | Worker 回调写校验结果（内部使用） |
+| `POST` | `/api/admin/assets/:id/review/` | `{decision:'publish'|'reject', reason?}`：仅 `reviewed` 且预览就绪可 publish；publish 在事务内升 `version` 并写 `ASSET_PUBLISHED` outbox |
+| `POST` | `/api/admin/assets/:id/unpublish/` | `{reason?}`：`status=unpublished`、`version+1`，同事务写 `ASSET_UNPUBLISHED` outbox |
+| `POST` | `/api/admin/redirects/` | `{from_path, to_path, note?}` 登记 301 |
+| `GET` | `/api/admin/categories/` | 分类列表（后台下拉用） |
+
+**审核状态机**：
+
+```
+draft --上传 bundle--> uploaded --complete--> validating --Worker 通过--> reviewed --publish--> published
+                                ↑                |                       |
+                                |           Worker 失败               publish 之外
+                                |                v                  reject v
+                                +----重传---- rejected <--------- rejected
+published --unpublish--> unpublished
+```
+
+---
+
+## 6. Outbox、缓存失效与集成验证
+
+1. **事件格式**（表 `asset_publish_outbox`，`payload JSONB`）：
+   - `event_type`：`ASSET_PUBLISHED` / `ASSET_UPDATED` / `ASSET_UNPUBLISHED`；状态：`pending/processing/processed/failed`。
+   - `payload`：`{slug, category_slugs, formats, published_at}`（最小必要路径计算字段）。
+2. **投递与幂等**：
+   - 发布事务内 `UPDATE assets(version+1)` + `INSERT INTO asset_publish_outbox ... ON CONFLICT (asset_id, version) DO NOTHING` → `COMMIT` 后 `queue.add('sync-cache', {outboxId}, {jobId})`。
+   - **BullMQ 5 陷阱**：自定义 `jobId` 不能含冒号（或必须恰好 3 段），统一用 `sync:<assetId>:<version>`（3 段）与 `retry:<outboxId>:<timestamp>`（3 段）。
+   - Worker 消费：置 `processing`；若已存在**更高版本**的 `processed` 记录则跳过旧事件；成功置 `processed` 并记 `processed_at`，失败置 `failed`、`retry_count+1`、`last_error` 并退避重试。
+   - **补偿**：每 5 分钟 BullMQ Repeat Job 扫 `status IN ('pending','failed') AND created_at < now() - interval '2 minutes'`，用带时间戳的 `jobId: retry:${outbox.id}:${Date.now()}` 重新投递（绕开已完成任务去重）；`retry_count >= 5` 停止自动补偿。
+3. **缓存失效进程边界**：独立 BullMQ Worker 进程**不可直接调用 `revalidatePath()`**。验证期本地以回源动态渲染生效（`next start` 下页面动态返回最新数据）；正式上 CDN 后让 **CDN 成为唯一页面缓存层**，Worker 负责更新 sitemap 分片（`lastmod` 用真实 `published_at`）并调 CDN purge，页面回源重生。将来若启用 Next.js 进程内 ISR 缓存，Worker 调受鉴权内部端点 `/api/internal/revalidate`。
+4. **两项 P0 集成验证**：
+   - 验证 ①（幂等与补偿）：发布资源 → 改标题重发（version+1）→ 重放同 `(asset_id, version)` 3 次无副作用 → 模拟投递失败留 `pending`、5 分钟补偿自动 `processed` → 模拟 CDN purge 失败置 `failed` 并退避重试。
+   - 验证 ②（白名单与 sitemap）：发布命中白名单（如 `formats=stl`）的资源 → 列表与 `/formats/stl/` 可访问且 sitemap 含 URL；发布非白名单 facet 组合 → 不生成落地页；下架 → sitemap 移除；检查 robots、self canonical。
+
+---
+
+## 7. 域名、URL 与 SEO 契约（P0 冻结）
+
+- **域名策略**：正式生产建议独立 `.com`，规范主机 `www.<domain>`、apex 301 → www，仅加无 Cookie 的 `cdn.<domain>`（不拆 `api.` 子域），起步不做多语言/hreflang；CDN 与 Nginx **二选一**承担规范化 301、robots、sitemap，不重复配置。**验证期例外**：用 `uisum.com` 语义子域（如 `cad.uisum.com`）独立验证，不改主域 WordPress 站，规范主机即该子域本身，Cookie 禁设 `.uisum.com`；若验证期产生收录，迁出时用 `url_redirects` 逐条 301 承接。
+- **URL 契约**：
+
+| 用途 | 形式 | 索引策略 |
+|---|---|---|
+| 资源详情 | `/assets/<slug>/` | index，self canonical（建议 slug = 语义短语 + 短 ID，分类不进 URL） |
+| 分类归档 | `/categories/<slug>/`，最多两层 `/categories/<parent>/<child>/` | index，self canonical |
+| 分页 | `/categories/<slug>/page/2/` | index，self canonical，不 noindex |
+| 搜索/筛选参数 | `?q=`、`?format=` 等 | noindex + canonical 回基础页 |
+| facet 落地页 | `/formats/<fmt>/`（受 `config/facet-whitelist.json` 白名单控制） | 仅白名单内 index |
+| 下载与跳转 | `/api/assets/:id/download/`、`/go/:id/` | `Disallow: /api/`、`/go/` + `noindex` |
+
+- **结构化数据**：详情页常驻 `BreadcrumbList`；**验证期无 GLB，绝不输出 `schema.org/3DModel`**（V1.1 有 `.glb` 预览时才条件输出，`contentUrl` 须指向 `.glb` 后缀）。
+- **Sitemap**：`sitemap.xml`（index）+ 分块 `sitemap-assets.xml`（每 1 万条一块）+ `sitemap-categories.xml`；增量维护，`lastmod` 用真实时间；不做 `WebSite + SearchAction`。
+
+---
+
+## 8. AssetBundle 与 `meta.json` 规范（重点执行）
+
+### 8.1 `bundle.zip` 目录与产物约束
+
+`bundle.zip` 根目录下直接是 `meta.json`、`sources/`、`previews/`（**不要套一层外层文件夹**）：
+
+```text
+bundle.zip（解压后的目录结构）
+├── meta.json                     # 必要，符合 config/meta.schema.json
+├── sources/                      # 必要，用户下载的原文件（全部入私有桶）
+│   └── <name>.stl|.step|.dxf...  # 扩展名须在格式白名单，与 format 一致
+└── previews/                     # 必要预览（入公开桶）
+    ├── turntable_1.webp          # 3D 必要，固定命名 1–4
+    ├── turntable_2.webp
+    ├── turntable_3.webp
+    ├── turntable_4.webp
+    ├── drawing.pdf               # 2D 必要（路径写在 previews.pdf）
+    └── first_page.webp           # 2D 必要（first_page.jpg 亦可，扩展名与声明一致）
+```
+
+| 产物 | 必要性 | 上限 / 硬性校验（代码强制） | 备注 |
+|---|---|---|---|
+| 下载原文件 `sources/` | 必要 | 单文件 ≤ **50 MB**（52,428,800 B）；扩展名白名单：`stl, obj, 3mf, step, glb, fbx, iges, sldprt, sldasm, f3d, blend, sat, dxf, dwg, pdf`；magic number 必须匹配；`sha256` 与 `byte_size` 与实文件一致 | 全部存私有桶。下载变体可含 `.glb` 源文件（≤50 MB，叫 `sources/*.glb`），与预览 GLB 区分 |
+| 4 张转台 WebP | 3D 必要 | 固定名 `previews/turntable_1..4.webp`；单张 ≤ **600 KB**、宽 ≥ **400**（schema 400–1600）、4 张合计 ≤ **2 MB**；magic `RIFF....WEBP` | 4 张缺一退回；像素尺寸须与 `meta.json` 声明完全一致 |
+| PDF | 2D 必要 | `previews/drawing.pdf`，magic `%PDF`；若下载含 `dwg`，**必须同时附 `pdf` 下载变体** | 供用户核对与下载 |
+| 低分辨率首屏图 | 2D 必要 | `previews/first_page.webp`（或 `.jpg`）；宽 ≤ **800**、≤ **150 KB**（153,600 B） | 尺寸与字节须与声明一致 |
+| 预览 GLB / SVG | **验证期禁收** | `previews/` 下出现 `.glb` 或 `.svg` 直接判 `INVALID_FORMAT`；`meta.previews.glb` 或 `svg` 声明也会被拒 | V1.1 才启用（届时 GLB ≤15 MB、≤200k 面、命名 `<自身 sha256 前16>.glb`） |
+| Zip 安全 | 强制 | 总解压量与文件数上限、单文件 ≤50 MB、禁路径穿越（`..` / 绝对路径）与符号链接异常 | 防 Zip 炸弹 |
+
+### 8.2 `meta.json` 字段与校验规则（对应 `config/meta.schema.json`）
+
+顶层 `additionalProperties: false`（**多写任何未定义字段都会失败**）：
+
+| 字段 | 类型 / 约束 | 必填 | 说明 |
+|---|---|---|---|
+| `schema_version` | 常量 `1` | 是 | 固定 1 |
+| `title` | string，2–160 字 | 是 | 页面标题 |
+| `summary` | string，≤1000 字 | 否 | 详情说明；**工程尺寸、材质、标准号建议写这里**（因为 `geometry` 不收额外字段） |
+| `kind` | `"3d"` 或 `"2d"` | 是 | 决定条件必填项 |
+| `source` | object：`statement`(必填≥2字)、`origin`(`self`/`collected`)、`url`(URI，可选)、`author`(≤120字，可选) | 是 | `statement` 写清来源；采集资源必须附可核查依据 |
+| `license` | object：`statement`(必填)、`spdx`(可选如 `CC0-1.0`)、`attribution_required`(布尔) | 是 | 授权声明 |
+| `formats` | 数组（≥1 项），每项：`format`(白名单枚举)、`file`(`^sources/[^/]+\.[A-Za-z0-9]+$`)、`software`(必填字符串)、`software_version`(必填字符串)、`sha256`(64 位 hex)、`byte_size`(1–52428800) | 是 | `preprocess` 脚本会按 `sources/` 实际文件重写 `format/file/sha256/byte_size`，但**保留 `software` 和 `software_version`**（须先人工填好，留空会导致 schema 失败） |
+| `units` | `mm` / `cm` / `m` / `in` / `ft` / `unitless` | 是 | 单位 |
+| `geometry` | 3D 必须为 `geometry3d`；2D 为 `geometry2d` 或 `null` | 是 | `geometry3d` **仅允许且必须** `poly_count`(整数)、`bbox`(3 个正数数组 `[x,y,z]`)、`is_watertight`(布尔)、`is_printable`(布尔)——多一个字段即报错！ |
+| `classification` | `{categories: string[](1–3 个，slug 路径正则 `^[a-z0-9]+(?:-[a-z0-9]+)*(?:/...)?$`，最多两层), tags: string[](1–20 个，唯一，单个 ≤40 字)}` | 是 | `categories` 中的 slug 必须已存在于数据库 `categories` 表，否则后台挂不上分类 |
+| `previews` | 3D 必填 `turntable`（恰 4 项，每项 `{file: "previews/turntable_N.webp", width(400–1600), height(400–1600), bytes}`）；2D 必填 `pdf`（路径）与 `first_page`（`{file, width(1–800), height, bytes}`） | 是 | `preprocess` 会自动填准尺寸与字节 |
+
+### 8.3 服务端校验顺序与原因码（Worker）
+
+| 步 | 检查 | 失败原因码 |
+|---|---|---|
+| 1 | `bundle.zip` 大小与安全解压 | `BUNDLE_INVALID`（含 Zip 炸弹/路径穿越） |
+| 2 | 格式白名单、magic number、禁 `previews/*.glb|svg` | `INVALID_FORMAT` |
+| 3 | 单文件 ≤50 MB | `FILE_TOO_LARGE` |
+| 4 | 本地按需杀毒结论（当前写 `scan_status='clean'`；开放投稿时在此加 ClamAV） | `SCAN_INFECTED` |
+| 5 | `sha256` 比对与 `asset_blobs` 去重入库 | `HASH_MISMATCH` |
+| 6 | `meta.json` JSON Schema + GLB/SVG 拒绝规则 | `META_INVALID` |
+| 7 | 必要预览存在性、尺寸、字节、单张/合计上限、DWG 附 PDF | `MISSING_REQUIRED_PREVIEW` |
+| 8 | 声明的哈希/字节/尺寸与实文件一致性、缺源文件 | `META_MISMATCH` / `MISSING_SOURCE` |
+| 9 | 写 `asset_blobs`/`asset_files`/`asset_previews` 并置 `reviewed`（失败置 `rejected` + 原因） | — |
+
+验证期第 1–8 步任一失败**一律退回（`rejected`）**，不带病上架；不存在可选产物 `degraded` 降级分支。
+
+### 8.4 本地预处理 SOP 与打包
+
+1. 建目录 `<slug>/sources` 与 `<slug>/previews`：
+   - 3D：导出 STL/STEP 等到 `sources/`；渲染 4 个视角转台图转 WebP（如 `cwebp -q 82 in.png -o previews/turntable_1.webp`）。本地几何可用脚本做水密自检（无向边出现 2 次、正反向各一次）。
+   - 2D：DWG/DXF 本地打印成 `previews/drawing.pdf`，首页转 `first_page.webp`（宽 ≤800，≤150 KB）；若下载也提供 PDF，把同份 PDF 放 `sources/`。
+2. 手工写初版 `meta.json`，**先填好人工字段**：`title`、`summary`、`kind`、`source`、`license`、`formats`（填 `file` 与 `software`/`software_version`，sha256 脚本会覆盖）、`units`、`geometry`（3D 填实测 `poly_count`/`bbox`/`is_watertight`/`is_printable`——**`preprocess` 只在 `geometry` 为空时才自动填**，若已存在则不覆盖，务必与 STL 一致）、`classification`。
+3. 运行 `pnpm preprocess <slug 目录路径>`：脚本重写 `formats` 的哈希/字节、`previews.turntable`（或 `first_page`/`pdf`）的实测尺寸与字节 → 用 AJV 预校验 JSON Schema → 调系统 `zip` 在同级目录产出 `<目录名>.bundle.zip`（zip 时若出现 `file rollback is not tracked` 提示属环境提示，不影响产物）。
+4. 打开 http://localhost:3000/admin/ 拖入 `bundle.zip`、勾选数据库中已存在的分类 → 上传并校验 → 通过后点击「发布」；到前台详情页确认预览图与下载文件 SHA-256 一致。
+
+---
+
+## 9. 当前测试数据集与法兰标准尺寸记录
+
+本地数据库已上架两条测试数据（`.data/` 下保留素材与 `bundle.zip`）：
+
+| ID | slug | 说明 |
+|---|---|---|
+| 1 | `hex-flange-bearing` | 早期占位演示：60×60×20 mm 简化长方体 STL + 示意线框 WebP（可用于对照测试） |
+| 34 | `dn65-pn10-flange` | **真实 DN65 PN10 平板 RF 法兰**：精确参数化解析网格，水密流形自检通过，真实 3D 渲染预览 |
+
+### 9.1 DN65 PN10 平板 RF 法兰几何参数
+
+- **标准口径**：板式平焊（平板）突面法兰 **PL-RF**，采用 **HG/T 20592-2009 PN10、A 系列钢管**（配 φ76.1 mm 钢管）。
+- 注：旧国标口径（如 GB/T 9119-2000 部分表）存在 `n=4、d=118、f=2` 差异，不同厂家表对 n=4/8 混标；为保证单一可追溯口径，本模型统一采用 HG/T 20592-2009 A 系列尺寸，并在 `summary` 中写明。
+
+| 参数 | 数值 | 含义 |
+|---|---|---|
+| 公称通径 DN | 65 mm | — |
+| 公称压力 PN | 10（1.0 MPa） | — |
+| 法兰外径 D | 185 mm | 外圆 |
+| 螺栓孔中心圆 K | 145 mm | — |
+| 螺栓孔 L 与数量 n | 18 mm（8 个，M16） | 跨中对称布置（相位 22.5° 起每 45° 一孔） |
+| 法兰盘厚度 C | 20 mm | 不含 RF 凸台 |
+| 密封面外径 d | 122 mm | RF 突面外径 |
+| 密封面高度 f1 | 3 mm | 凸台高，总高 H = C + f1 = 23 mm |
+| 法兰内径 B1 | 77.5 mm | A 系列通孔 |
+| 实测网格指标 | 面数 **6,272**；包围盒 **185 × 185 × 23 mm**；STL **313,684 字节** | 水密流形（异常无向边 0） |
+| 体积与理论质量 | 体积 423.51 cm³，20# 钢（7.85 g/cm³）净重约 **3.33 kg** | 未计坡口角与倒角 |
+| 文件 SHA-256 | `61a1e4b700ada98e0ff8403cf215107c43fc889c6aa8f7203a01058cc8563097` | 端到端下载比对一致 |
+
+- 预览图：纯 TS z-buffer 正交渲染 4 个视角（35°/36° 主视轴测、近正俯视密封面、215°/-40° 仰视背面、-60°/14° 低仰角侧视），400×400 WebP，每张 2.5–4.5 KB（合计约 15.2 KB）。
+- 复现素材：`pnpm seed:flange`（生成脚本 `src/scripts/seed-flange-dn65.ts`），随后 `pnpm preprocess .data/seed/dn65-pn10-flange`。
+
+---
+
+## 10. 合规、安全基线与上线前待办
+
+- **安全基线**：原文件私有桶禁公共读；签名 URL 5–15 分钟且不落页面 HTML；下载端点禁止 CDN 缓存；`ip_hash` 带服务端盐；Admin 隔离 IP 白名单且与公网隔离；密钥走环境变量不入仓；上传配额管理员 100 条/天。
+- **合规（B6）**：正式对外发布前页面就位：授权声明、投稿者协议、侵权投诉与快速下架通道、隐私政策与匿名 `subject_id` Cookie 告知（当前本地测试资源仅用于流程验证）。
+- **上线部署前必须确认的三项事实**：
+  1. 验证期语义子域名具体名称（如 `cad.uisum.com`）及其国内接入备案状态；
+  2. 托管 PostgreSQL（须与计算节点同区域）、云对象存储与 CDN 的开通/备案状态（生产用托管 PG + 云桶，不再用 PGlite 与本地存储）；
+  3. 已开通的广告/联盟账户（决定 B5 先接 Google AdSense 还是国内联盟，接口按双通道可切换设计）。
+
+---
+
+## 修订记录
+
+- v1.0（2026-12-30）：归并原架构纪要 v2.6、ADR-001 与 B4-00~06 契约文档为单一总文档；DDL 移至 `db/schema.sql`、`meta.json` Schema 移至 `config/meta.schema.json`（程序运行时直接读取，故作为机器文件单独保留）；收录实际已实现的 `/admin/` 网页后台、Cookie 会话与 BigInt 序列化修复；新增真实 DN65 PN10 PL-RF 法兰测试资源规格记录。旧文档已备份至 `/tmp/uisum-docs-backup-20261230`。

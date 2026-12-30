@@ -30,7 +30,7 @@ export interface MetaJson {
   };
 }
 
-const schemaPath = path.join(process.cwd(), "specs", "B4-03-meta.schema.json");
+const schemaPath = path.join(process.cwd(), "config", "meta.schema.json");
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 const validate: ValidateFunction = ajv.compile(JSON.parse(readFileSync(schemaPath, "utf8")));

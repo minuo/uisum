@@ -2,7 +2,7 @@
  * 本地无 Docker PostgreSQL（PGlite + PG Wire Protocol）
  * 用法：pnpm db:local
  *
- * 仅用于本机开发/验证：把 B4-01-schema.sql 跑在持久化 PGlite 实例上，
+ * 仅用于本机开发/验证：把 db/schema.sql 跑在持久化 PGlite 实例上，
  * 并在 127.0.0.1:5432 暴露标准 PostgreSQL 协议给 Prisma / psql 连接。
  * 生产仍使用托管 PostgreSQL 16，不使用本脚本。
  */
@@ -14,7 +14,7 @@ import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
 const root = process.cwd();
 const dataDir = path.join(root, ".data", "pgdata");
-const ddlPath = path.join(root, "specs", "B4-01-schema.sql");
+const ddlPath = path.join(root, "db", "schema.sql");
 const port = Number(process.env.LOCAL_PG_PORT ?? 5432);
 
 async function main(): Promise<void> {
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
     "SELECT to_regclass('public.assets') IS NOT NULL AS exists"
   );
   if (!rows[0]?.exists) {
-    console.log("[local-pg] 首次启动，执行 B4-01-schema.sql ...");
+    console.log("[local-pg] 首次启动，执行 db/schema.sql ...");
     await db.exec(readFileSync(ddlPath, "utf8"));
     console.log("[local-pg] DDL 执行完成");
   } else {

@@ -1,6 +1,6 @@
-// B4-02 Prisma 客户端映射（与 B4-01-schema.sql 对齐）
-// 唯一事实源：B4-01-schema.sql。CHECK 约束、部分唯一索引、GIN 索引由 SQL 迁移管理，
-// 禁止使用 `prisma db push` 覆盖数据库结构；迁移统一执行 `psql -f B4-01-schema.sql`。
+// Prisma 客户端映射（与 db/schema.sql 对齐）
+// 唯一事实源：db/schema.sql。CHECK 约束、部分唯一索引、GIN 索引由 SQL 迁移管理，
+// 禁止使用 `prisma db push` 覆盖数据库结构；迁移统一执行 `psql -f db/schema.sql`。
 // 枚举以 DDL 的 TEXT + CHECK 为准，Prisma 侧映射为 String（避免生成不存在的 PG ENUM 类型）。
 
 generator client {
