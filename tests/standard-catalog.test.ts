@@ -11,7 +11,7 @@ import {
 import { validateMetaJson } from "../src/lib/meta-schema";
 
 describe("HG/T 20592 PL-RF 标准法兰尺寸目录", () => {
-  it("PN10 与 PN16 各含 DN10–DN300 共 15 档，全部通过几何不变量校验且 slug 规范", () => {
+  it("PN10、PN16、PN25 各含 DN10–DN300 共 15 档，全部通过几何不变量校验且 slug 规范", () => {
     const expectedDns = [10, 15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300];
     for (const family of Object.values(FLANGE_FAMILIES)) {
       expect(family.rows.map((r) => r.dn)).toEqual(expectedDns);
@@ -31,6 +31,11 @@ describe("HG/T 20592 PL-RF 标准法兰尺寸目录", () => {
     expect(pn10.find((r) => r.dn === 200)!.n).toBe(8);
     expect(pn16.find((r) => r.dn === 200)!.n).toBe(12);
     expect(pn16.find((r) => r.dn === 250)!.D).toBe(405);
+    // PN25 大口径连接尺寸与密封面 d 变化：DN100 D=235/d=162（PN10/16 D=220/d=158），DN300 n=16 M27
+    const pn25 = FLANGE_FAMILIES.pn25.rows;
+    expect(pn25.find((r) => r.dn === 100)).toMatchObject({ D: 235, K: 190, L: 22, n: 8, bolt: "M20", C: 26, d: 162 });
+    expect(pn25.find((r) => r.dn === 250)!.d).toBe(335);
+    expect(pn25.find((r) => r.dn === 300)).toMatchObject({ D: 485, n: 16, bolt: "M27", C: 38, d: 395 });
     expect(pn10.find((r) => r.dn === 250)!.D).toBe(395);
     // HG/T 20592 DN65 A 系列钢管外径 76.1（不是 GB/T 9124.1 的 73.0），8-φ18
     expect(pn16.find((r) => r.dn === 65)).toMatchObject({ pipeOD: 76.1, D: 185, K: 145, L: 18, n: 8, C: 20, f1: 2, B1: 77.5 });

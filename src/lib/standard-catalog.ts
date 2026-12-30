@@ -38,14 +38,14 @@ export interface FlangeCatalogRow {
   B1: number;
 }
 
-export type FlangePressureId = "pn10" | "pn16";
+export type FlangePressureId = "pn10" | "pn16" | "pn25";
 
 export interface FlangeFamily {
   id: FlangePressureId;
   standardCode: string;
   flangeType: "PL";
   facing: "RF";
-  pressureRating: "PN10" | "PN16";
+  pressureRating: "PN10" | "PN16" | "PN25";
   pressureMpa: number;
   series: "A";
   tableRef: string;
@@ -105,6 +105,25 @@ export const PL_PN16_ROWS: FlangeCatalogRow[] = [
   row(300, 323.9, 460, 410, 26, 12, "M24", 32, 378, 328),
 ];
 
+/** HG/T 20592-2009 表 8.2.1-5 PN25 PL-RF A 系列（d 取自表 3.2.5-1 PN25 列，f1=2）。 */
+export const PL_PN25_ROWS: FlangeCatalogRow[] = [
+  row(10, 17.2, 90, 60, 14, 4, "M12", 14, 40, 18),
+  row(15, 21.3, 95, 65, 14, 4, "M12", 14, 45, 22.5),
+  row(20, 26.9, 105, 75, 14, 4, "M12", 16, 58, 27.5),
+  row(25, 33.7, 115, 85, 14, 4, "M12", 16, 68, 34.5),
+  row(32, 42.4, 140, 100, 18, 4, "M16", 18, 78, 43.5),
+  row(40, 48.3, 150, 110, 18, 4, "M16", 18, 88, 49.5),
+  row(50, 60.3, 165, 125, 18, 4, "M16", 20, 102, 61.5),
+  row(65, 76.1, 185, 145, 18, 8, "M16", 22, 122, 77.5),
+  row(80, 88.9, 200, 160, 18, 8, "M16", 24, 138, 90.5),
+  row(100, 114.3, 235, 190, 22, 8, "M20", 26, 162, 116),
+  row(125, 139.7, 270, 220, 26, 8, "M24", 28, 188, 143.5),
+  row(150, 168.3, 300, 250, 26, 8, "M24", 30, 218, 170.5),
+  row(200, 219.1, 360, 310, 26, 12, "M24", 32, 278, 221.5),
+  row(250, 273, 425, 370, 30, 12, "M27", 35, 335, 276.5),
+  row(300, 323.9, 485, 430, 30, 16, "M27", 38, 395, 328),
+];
+
 export const FLANGE_FAMILIES: Record<FlangePressureId, FlangeFamily> = {
   pn10: {
     id: "pn10",
@@ -127,6 +146,17 @@ export const FLANGE_FAMILIES: Record<FlangePressureId, FlangeFamily> = {
     series: "A",
     tableRef: "HG/T 20592-2009 表 8.2.1-4（PL PN16）、表 3.2.5-1（RF 密封面 f1=2）",
     rows: PL_PN16_ROWS,
+  },
+  pn25: {
+    id: "pn25",
+    standardCode: "HG/T 20592-2009",
+    flangeType: "PL",
+    facing: "RF",
+    pressureRating: "PN25",
+    pressureMpa: 2.5,
+    series: "A",
+    tableRef: "HG/T 20592-2009 表 8.2.1-5（PL PN25）、表 3.2.5-1（RF 密封面 f1=2）",
+    rows: PL_PN25_ROWS,
   },
 };
 
@@ -177,25 +207,44 @@ export function flangeTheoreticalVolumeMm3(r: FlangeCatalogRow): number {
   return body + boss - holes;
 }
 
-/** 参数化构建 PL-RF 法兰水密网格：总高为 C，盘厚 C−f1，跨中对称布置螺栓孔。 */
+/**
+ * 参数化构建 PL-RF 法兰水密网格：总高为 C，盘厚 C−f1，跨中对称布置螺栓孔。
+ * 多孔圆多边形化在特定角度组合下可能使跨孔顶点与桥接对角线近乎共线，触发 earcut 退化细长三角形。
+ * 圆周顶点的采样起始角不改变物理孔位/孔径，因此按确定性候选相位回退重试，以 inspect() 水密与理论体积双重验收；
+ * 首个通过者胜出，保证同一尺寸行每次生成的网格与 SHA-256 完全一致。
+ */
 export function buildPlFlangeMesh(r: FlangeCatalogRow): FlangeBuildResult {
   const errors = validateFlangeRow(r);
   if (errors.length > 0) throw new Error(`法兰尺寸表校验失败（DN${r.dn}）：${errors.join("；")}`);
   const plateC = flangePlateThickness(r);
-  const bolt2ds: V2[][] = [];
-  for (let j = 0; j < r.n; j++) {
-    const phase = Math.PI / r.n + (2 * Math.PI * j) / r.n;
-    bolt2ds.push(circle((r.K / 2) * Math.cos(phase), (r.K / 2) * Math.sin(phase), r.L / 2, 60));
+  const theoreticalVolumeMm3 = flangeTheoreticalVolumeMm3(r);
+
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const localPhaseBase = attempt * 0.0197;
+    const bolt2ds: V2[][] = [];
+    for (let j = 0; j < r.n; j++) {
+      const centerAngle = Math.PI / r.n + (2 * Math.PI * j) / r.n;
+      const localPhase = localPhaseBase + j * 0.00037;
+      bolt2ds.push(circle((r.K / 2) * Math.cos(centerAngle), (r.K / 2) * Math.sin(centerAngle), r.L / 2, 60, localPhase));
+    }
+    const mesh = new MeshBuilder();
+    mesh.addSteppedRing(r.D / 2, r.B1 / 2, r.d / 2, bolt2ds, plateC, r.C, 360, 360);
+    try {
+      const inspected = mesh.inspect();
+      const relErr = Math.abs(inspected.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+      if (relErr < 0.002) {
+        return {
+          mesh,
+          info: inspected,
+          theoreticalVolumeMm3,
+          massKg: (inspected.volumeMm3 / 1000) * 7.85 / 1000, // 20# 碳钢参考密度 7.85 g/cm³
+        };
+      }
+    } catch {
+      // 当前采样相位触发退化三角化，继续下一确定性候选相位
+    }
   }
-  const mesh = new MeshBuilder();
-  mesh.addSteppedRing(r.D / 2, r.B1 / 2, r.d / 2, bolt2ds, plateC, r.C, 360, 360);
-  const inspected = mesh.inspect();
-  return {
-    mesh,
-    info: inspected,
-    theoreticalVolumeMm3: flangeTheoreticalVolumeMm3(r),
-    massKg: (inspected.volumeMm3 / 1000) * 7.85 / 1000, // 20# 碳钢参考密度 7.85 g/cm³
-  };
+  throw new Error(`法兰 DN${r.dn} 在 24 个候选采样相位下均未通过水密与体积自检，请检查几何参数`);
 }
 
 /** 生成符合 meta.schema.json 的完整元数据（含结构化 specs 与派生尺寸符号表）。 */

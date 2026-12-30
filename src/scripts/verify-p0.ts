@@ -405,8 +405,8 @@ async function main() {
     const stdSearch = await apiSearch("HG/T 20592");
     assert(stdSearch.items.some((i) => i.slug === "dn65-pn10-flange"), "带斜杠标准号分词「HG/T 20592」正常命中标准法兰");
 
-    // R1-C：尺寸目录批量生产成果（PN10 15 档 + PN16 15 档，表列 C 含 f1，bbox 总高等于 C）
-    for (const family of [FLANGE_FAMILIES.pn16, FLANGE_FAMILIES.pn10]) {
+    // R1-C/R2-A：尺寸目录批量生产成果（PN10 / PN16 / PN25 各 15 档，表列 C 含 f1，bbox 总高等于 C）
+    for (const family of [FLANGE_FAMILIES.pn25, FLANGE_FAMILIES.pn16, FLANGE_FAMILIES.pn10]) {
       const slugs = family.rows.map((r) => flangeSlug(family, r));
       const rowsDb = await prisma.asset.findMany({ where: { slug: { in: slugs }, status: "published" }, select: { slug: true, meta: true } });
       const mismatch: string[] = [];
@@ -427,6 +427,8 @@ async function main() {
     assert(pn250Search.items.some((i) => i.slug === "dn250-pn16-flange") && !pn250Search.items.some((i) => i.slug === "dn250-pn10-flange"), "多词「DN250 PN16 法兰」命中 PN16 DN250 法兰且不混入 PN10 同径法兰");
     const pn300Search = await apiSearch("法兰 PN10 DN300");
     assert(pn300Search.items.some((i) => i.slug === "dn300-pn10-flange") && !pn300Search.items.some((i) => i.slug === "dn300-pn16-flange"), "多词乱序「法兰 PN10 DN300」命中 PN10 DN300 法兰且不混入 PN16 同径法兰");
+    const pn25Search = await apiSearch("DN100 PN25 法兰");
+    assert(pn25Search.items.some((i) => i.slug === "dn100-pn25-flange") && !pn25Search.items.some((i) => i.slug.startsWith("dn100-pn16") || i.slug.startsWith("dn100-pn10-")), "多词「DN100 PN25 法兰」精确命中 PN25 DN100 法兰而不混入 PN10/PN16");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -797,7 +799,7 @@ async function main() {
     assertEqual(pageOne.headers.get("location"), "/categories/mechanical/flanges/", "/page/1/ 跳转目标为带尾斜杠基础分类页");
     assertEqual((await fetchRaw("/categories/mechanical/flanges/page/99999/")).status, 404, "超出范围的分页页码返回 404（防软 404）");
     const flangeTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/flanges" } } } } });
-    assert(flangeTotal >= 30, `法兰分类已上架供给达到目录规模（当前 ${flangeTotal} 个 ≥ 30）`);
+    assert(flangeTotal >= 45, `法兰分类已上架供给达到三个压力等级目录规模（当前 ${flangeTotal} 个 ≥ 45）`);
     const flangePage2 = await fetchRaw("/categories/mechanical/flanges/page/2/");
     const flangePage2Html = await flangePage2.text();
     assert(flangePage2.status === 200 && flangePage2Html.includes("/assets/") && flangePage2Html.includes("page/2"), "法兰超过 24 个单页容量后 /page/2/ 返回 200 并展示分页导航");
@@ -1053,6 +1055,9 @@ async function main() {
     const pn10Dn300Html = await (await fetchRaw("/assets/dn300-pn10-flange/")).text();
     const pn16Dn300Html = await (await fetchRaw("/assets/dn300-pn16-flange/")).text();
     assert(pn10Dn300Html.includes("370 mm") && pn16Dn300Html.includes("378 mm"), "DN300 PN10 与 PN16 突面外径差异（d=370 vs 378 mm）在详情页规格表准确区分");
+    const pn25Dn100Html = (await (await fetchRaw("/assets/dn100-pn25-flange/")).text()).replace(/<!-- -->/g, "");
+    const pn16Dn100Html = (await (await fetchRaw("/assets/dn100-pn16-flange/")).text()).replace(/<!-- -->/g, "");
+    assert(pn25Dn100Html.includes('data-testid="engineering-specs"') && pn25Dn100Html.includes("162 mm") && pn25Dn100Html.includes("235 mm") && pn16Dn100Html.includes("158 mm"), "DN100 PN25（D=235, d=162）与 PN16（D=220, d=158）规格尺寸准确区分");
     const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
     assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();

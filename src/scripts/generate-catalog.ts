@@ -44,9 +44,9 @@ function parseArgs(argv: string[]): CliOptions {
     return idx >= 0 ? argv[idx + 1] : undefined;
   };
   const famRaw = getOpt("--family") ?? "all";
-  const famIds = famRaw === "all" ? (["pn10", "pn16"] as const) : famRaw.split(",").map((s) => s.trim().replace(/^pl-/, ""));
+  const famIds = famRaw === "all" ? (["pn10", "pn16", "pn25"] as const) : famRaw.split(",").map((s) => s.trim().replace(/^pl-/, ""));
   const families: FlangeFamily[] = famIds.map((id) => {
-    if (id !== "pn10" && id !== "pn16") throw new Error(`不支持的系列 ${id}，可选 pl-pn10 / pl-pn16 / all`);
+    if (id !== "pn10" && id !== "pn16" && id !== "pn25") throw new Error(`不支持的系列 ${id}，可选 pl-pn10 / pl-pn16 / pl-pn25 / all`);
     return FLANGE_FAMILIES[id];
   });
   const dnRaw = getOpt("--dn");
