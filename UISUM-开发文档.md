@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.6（2026-12-30）
+- 版本：v1.7（2026-12-30）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -107,15 +107,15 @@ pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）�
 - 地址：**http://localhost:3000/admin/**（注意带尾斜杠；未带会 308 到 `/admin/`）。
 - 功能（已对齐 P0 本地闭环契约）：
   - 登录：令牌登录（写 `admin_token`/`admin_csrf` httpOnly Cookie，12 小时有效，前端不存明文）。
-  - 布局：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台左侧栏、吸顶搜索顶栏、`max-w-[1560px]` 容器与 footer**；后台采用独立 sticky 顶栏 + **五 Tab**（「资源管理 / 上传新资源 / 301 映射 / 侵权投诉 / 数据看板」，`.adm-page` 容器最大宽 1400px，Tab 栏窄屏可横向滚动）。
-  - 资源管理：状态统计卡片点击筛选（含「Outbox 待同步/异常」快捷筛选）、关键词搜索；表格含分类 chip、预览状态、`last_outbox` 缓存同步状态列（已同步 v / pending / failed 及 `retry_count` 与 `last_error`）；存在校验中或同步中记录时每 4 秒静默自动刷新。
-  - 审核操作：待审核一键「发布」；已上架提供「编辑」（弹窗改 `title/summary/tags`，调 `PATCH`，同事务 version+1 重发）与「重同步」（重发 `ASSET_UPDATED` 事件刷缓存）与「下架」；已下架（`unpublished`）提供「重新上架」（直接调 review publish）与「重传」；`draft`/`rejected`/`unpublished` 均提供「重传」（切到上传 Tab 的**重传模式**，直接往原资源 ID 传 zip 重新校验，不新建草稿）；`rejected` 不可直接发布（须重传校验通过）；已上架不提供「退回」按钮；退回/下架改用页面内弹窗填写原因（替代 `window.prompt`）。
-  - `queued: false` 提示区分：仅对已上架发布/重发/下架且 `queued=false` 弹出琥珀色 `warn` 提示（事件已入库留 `pending`，补偿任务自动重投）；未上架资源 PATCH 返回的 `queued:false` 属正常（不发队列），提示普通保存成功。消息条固定吸顶可关闭（ok/info 6 秒自动消失，warn/err 手动关闭）。
-  - 结构化详情：展开面板展示摘要/标签/来源与授权声明/时间、文件清单表（变体/格式/大小/SHA-256 短哈希）、审核记录（含 `submit` 提交审核标签）、Outbox 最近 10 条事件表，原始 JSON 折叠在 `<details>` 内备查。
-  - 上传新资源：4 步可视化步骤条（创建草稿 → 上传 zip → 投递校验 → Worker 校验）、分类胶囊多选高亮（选填 0–3 个，仅作草稿预挂）；草稿表单中标题/摘要/标签/声明在 Worker 校验通过后统一以 `meta.json` 为准覆盖，分类以 `meta.json classification.categories` 为准自动同步挂载；校验通过后自动切回资源列表并展开该条详情。
-  - 301 映射 Tab：网页登记 `url_redirects`（`from_path`/`to_path`/`note`）并查看列表、点击测试跳转。
-  - 侵权投诉 Tab（`src/app/admin/takedowns-panel.tsx`）：按 `pending / actioned / rejected / all` 筛选工单并显示各状态数量徽标；展开详情查看完整说明与权属证明链接、关联资源当前状态；弹窗填处理备注后「下架并结案」（复用 `commitAssetEvent` 下架关联已上架资源、写 `asset_reviews` `decision='unpublish'`、工单置 `actioned` 并记录 `resolved_at`；若投递 Redis 失败弹出 `queued:false` 补偿警告）或「驳回」（工单置 `rejected`，不下架资源）；结案后自动静默刷新资源列表。
-  - 数据看板 Tab（`src/app/admin/stats-panel.tsx`，调 `GET /api/admin/stats/`）：6 张 KPI 卡（已上架、近 7 天下载签发、累计下载签发、近 30 天独立下载主体、联盟累计点击、待办合计「同步异常/待审/待处理工单」）；近 14 天趋势纯 SVG 双柱图（下载签发蓝 + 联盟点击绿，按 **UTC 日期**分桶并对无数据日期补零，无第三方图表依赖）；下载格式分布横条图、联盟渠道点击表（总点击与近 14 天）、下载排行 Top 10（次数、独立主体数、前台跳转链接）与手动「刷新数据」按钮。
+  - 布局（v1.7 重构，参考 Gemini 原型讨论基线收敛为「深色侧栏 + 浅色内容区」）：`src/components/site-chrome.tsx` 检测路径以 `/admin` 开头时只渲染子节点，**不套前台左侧栏、吸顶搜索顶栏、宽屏容器与 footer**；后台为左侧固定深色导航（`#0f172a`，展开 224px / 折叠 68px，折叠状态写 `localStorage('uisum_admin_nav_collapsed')`，侧栏底部如实展示「IP 白名单校验已启用 / 双令牌会话 · 有效期 12h」）+ 右侧浅灰 `#f4f5f7` 内容区与吸顶白底工具条（当前页标题、「本地环境」绿标、前台/sitemap 链接、退出登录）；移动端（`<1024px`）侧栏为抽屉（汉堡按钮展开、遮罩点击 / Esc / 底部按钮关闭），移动端 390px 实测无横向溢出。
+  - 6 项主导航（品牌绿 `#00ae42` 实心圆角高亮 + 内容区主按钮/聚焦光圈/图表统一品牌绿）：`数据看板`（默认首屏）/ `资源列表`（Outbox 异常数 > 0 时显示徽标）/ `上传换包`（点击清空重传绑定回到新建模式）/ `侵权投诉`（`pending` 工单 > 0 时显示琥珀色待办角标，数据取自 `GET /api/admin/stats/` 的 `takedowns_pending`，结案后同步刷新）/ `301 映射` / `分类树`（只读）。
+  - 资源列表：状态统计卡片点击筛选、状态/分类下拉筛选（分类支持父级子树匹配 `filterCategory`）、关键词搜索与「仅看异常同步」显式开关（筛选 `last_outbox.status !== 'processed'`）；表格首列为 44×44 缩略图（`GET /api/admin/assets/` 新增 `thumb_url` 字段，取 `preview.sheets[0]`，缺失显示占位块）+ 标题 + `#ID · slug · 格式 · v版本` mono 信息行；保留分类 chip、预览状态与失败原因红字、Outbox 同步状态与 `retry_count`/`last_error`；存在校验中或同步中记录时每 4 秒静默自动刷新。
+  - 审核操作：待审核一键「发布」；已上架提供「重同步」（重发 `ASSET_UPDATED`）、琥珀色「下架并换包」（弹窗填原因确认后先执行 `unpublish` 下架并自动跳转到上传页绑定 `reuploadTarget`，新包校验通过并人工点发布后才重新上架）与普通「下架」及「编辑」（`PATCH` 重发）；已下架（`unpublished`）提供「重新上架」与「重传」；`draft`/`rejected`/`unpublished` 均可「重传」（直接往原资源 ID 传 zip 重新校验，不新建草稿）；`rejected` 不可直接发布；退回/下架用页面内弹窗填写原因。
+  - 上传换包：4 步可视化步骤条；选择/拖入文件后即时做**本地预检**（必须 `.zip` 且 ≤ 50 MB，绿/红预检条即时反馈，不合规直接拦截提交）；重传模式顶部显示只读 mono 目标 slug 与资源 ID 绑定卡；分类胶囊多选（0–3 个，最终以 `meta.json classification.categories` 为准），校验通过后自动切回资源列表并展开该条详情。
+  - 分类树（只读）：展示父分类与二级子分类树形层级、完整 slug、`depth` 与已上架/挂载资源计数，点「查看资源」跳回资源列表并按该分类（或分类子树）筛选；分类增删仍由 `db/seed-categories.sql` + `pnpm db:seed` 维护。
+  - 301 映射：网页登记 `url_redirects` 并查看列表、测试跳转。
+  - 侵权投诉（`src/app/admin/takedowns-panel.tsx`）：按 `pending / actioned / rejected / all` 筛选并显示状态数量徽标；结案「下架并结案」或「驳回」后自动刷新资源列表与侧栏待办角标；链接与强调色统一为品牌绿。
+  - 数据看板（`src/app/admin/stats-panel.tsx`，调 `GET /api/admin/stats/`）：6 张 KPI 卡、近 14 天趋势纯 SVG 双柱图（下载签发与联盟点击柱均用品牌绿，按 UTC 日期分桶补零）、下载格式分布、联盟渠道点击表与 Top 10 下载排行。
 - 鉴权机制：中间件 `src/middleware.ts` 把 `admin_token`/`admin_csrf` Cookie 转为 `Authorization` 与 `X-CSRF-Token` 请求头，后端 `authorizeAdmin` 逻辑不变（IP 白名单 + 双令牌比对）；Cookie `Secure` 属性按请求是否 HTTPS 自动判断。
 - 隔离：页面带 `<meta name="robots" content="noindex, nofollow">`，`robots.txt` `Disallow: /admin/`。
 
@@ -204,7 +204,7 @@ COMMIT;
 | 方法 | 路径（带尾斜杠） | 请求体 / 说明 |
 |---|---|---|
 | `POST` / `GET` / `DELETE` | `/api/admin/session/` | 会话登录（body `{token, csrf_token}`，校验后写 httpOnly Cookie）/ 查询会话 / 退出 |
-| `POST` / `GET` | `/api/admin/assets/` | 创建 `{slug, title, summary?, kind('3d'/'2d'), category_slugs?(0–3，默认 [])，tags, source_statement, license_statement}` 返回 `asset_id`（分类仅预挂，Worker 校验时以 meta.json 同步覆盖）；`GET` 支持 `status/q/limit` 列表筛选，每项返回 `summary/tags/last_outbox`（最近一条 Outbox 的 `version/event_type/status/retry_count/last_error`） |
+| `POST` / `GET` | `/api/admin/assets/` | 创建 `{slug, title, summary?, kind('3d'/'2d'), category_slugs?(0–3，默认 [])，tags, source_statement, license_statement}` 返回 `asset_id`（分类仅预挂，Worker 校验时以 meta.json 同步覆盖）；`GET` 支持 `status/q/limit` 列表筛选，每项返回 `summary/tags/preview_fail_reason/thumb_url`（列表 44×44 缩略图，取 `preview.sheets[0]`）与 `last_outbox`（最近一条 Outbox 的 `version/event_type/status/retry_count/last_error`） |
 | `POST` | `/api/admin/assets/:id/bundle/` | 整体上传 zip 字节（`Content-Type: application/zip`，≤50 MB，头两字节 `PK`）；仅 `draft`/`rejected`/`unpublished` 状态允许上传（其余 409），成功后状态置 `uploaded`、`preview_status=pending`、清空 `preview_fail_reason` |
 | `POST` | `/api/admin/assets/:id/bundle/complete/` | 无 body；原子条件更新 `status='uploaded' → 'validating'` 抢占投递权（非 `uploaded` 返回 409 防并发双投）；投递 BullMQ `validate-bundle`（`jobId: validate:<assetId>:<timestamp>` 3 段格式，**同 version 重传不会被 BullMQ 完成态去重**）；若投递抛错则回滚状态为 `uploaded` 并返回 **503 `QUEUE_UNAVAILABLE`**（不会卡死在 `validating`）；响应 `{asset_id, status:'validating', job_id}` |
 | `GET` | `/api/admin/assets/:id/` | 返回详情：`status`、`preview_status`、`preview_fail_reason`、`summary`、`tags`、`kind`、`source_statement`、`license_statement`、`published_at/created_at/updated_at`、文件清单（sha256/字节）、`preview`、`categories`、`reviews`（精简字段）、`outbox`（含 `processed_at/created_at`） |
@@ -215,7 +215,7 @@ COMMIT;
 | `GET` | `/api/admin/takedowns/` | 参数 `status=all/pending/actioned/rejected`（默认 `all`，最多 200 条），返回 `{items:[...含 asset_id/asset_title/asset_status...], counts:{pending,actioned,rejected,total}}` |
 | `POST` | `/api/admin/takedowns/:id/` | `{action:'takedown'\|'reject', note?}`：`takedown` 若关联资源为 `published` 则同事务下架 + 写 `ASSET_UNPUBLISHED` outbox 与审核记录，`unpublished=true`；`reject` 仅改工单为 `rejected`。响应 `{id, status, unpublished, queued}` |
 | `POST` / `GET` | `/api/admin/redirects/` | `POST {from_path, to_path, note?}` 登记页面级 301（自动规范化尾斜杠、防自循环，冲突 409 `REDIRECT_CONFLICT`）；`GET` 返回 `{items:[{id,from_path,to_path,http_status,note}]}` |
-| `GET` | `/api/admin/categories/` | 分类列表（后台下拉用） |
+| `GET` | `/api/admin/categories/` | 分类列表（后台下拉与只读分类树用） |
 | `GET` | `/api/admin/stats/` | 运营数据看板汇总（`authorizeAdmin` 鉴权，未授权 401）：`assets_by_status`、`outbox`（pending/processing/failed/processed 计数）、`takedowns_pending`、`downloads`（total/last_7d/last_30d/unique_subjects_30d/bytes_total，源自 `download_logs`）、`affiliate`（total_clicks/clicks_14d/redis_available）、`daily`（近 14 天连续 UTC 日期序列 `{date,downloads,clicks}` 补零）、`top_assets`（Top 10 资源下载次数与独立主体数）、`format_breakdown`（按 `blob_sha256` 关联 `asset_files` 去重统计格式）、`affiliate_channels`（Redis `go:clicks:*` 聚合各渠道总点击与近 14 天点击） |
 
 **审核状态机**（与代码实现严格对齐）：
@@ -430,3 +430,4 @@ bundle.zip（解压后的目录结构）
 - v1.4（2026-12-30）：代码审查修复、B6 合规闭环与内容冷启动——① 修复：分类种子此前未入库脚本导致全新环境缺失，补 `db/seed-categories.sql`（9 个分类）并在 `local-pg` 启动时幂等执行，新增无需 psql 的 `pnpm db:seed` 与 `pnpm db:upgrade`（自动执行 `db/migrations/*.sql`）；修复下载 `Idempotency-Key` 并发撞 `P2002` 500 问题（捕获重查同一 token）与并发删除 `P2003`（返回 409），增加格式白名单；修复 S3 模式下公开桶 `signUrl` 误走签名 URL 问题；统一 `setSubjectCookie` 按协议决定 `Secure`；`next.config.ts` 增加 `nosniff` 等 3 个安全响应头。② B6 合规：新增 `/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 四页 + `LegalShell` 版式 + 页脚真实链接 + `sitemap-static.xml` 收录进 `sitemap.xml`；新增第 15 张表 `takedown_requests`（DDL + Prisma + 幂等迁移）、公开投诉 `POST /api/takedown/`（蜜罐 + 每 IP 5 次/小时限流 + slug 解析关联）、后台 `GET /api/admin/takedowns/` 与 `POST /api/admin/takedowns/:id/` 及「侵权投诉」Tab（一键下架结案 / 驳回，自动刷新资源列表）；详情页加「侵权投诉 / 权利异议」预填链接与 `AdSlot` 广告位占位组件。③ 内容与工具：提炼通用几何内核 `src/lib/cad-kit.ts`，新增 `pnpm seed:parts`（`seed-standard-parts.ts`）生成并走完整上传校验发布流程上架 19 个核对过标准尺寸的标准件（10 个 HG/T PN10 PL-RF 法兰、5 个 GB/T 6170 螺母、4 个 GB/T 12459 LR 90° 弯头），全站已上架达 **21 个**；首页与分类页改 `AssetCard` 缩略图卡片；弯头取景系数调为 250 并刷新 4 个弯头预览图。④ 验证：单测增至 11 个全部通过，`pnpm verify:p0` 扩展至 **136 项断言**全部通过并干净退出；Playwright 实测浏览器投诉提交、后台工单面板与页面渲染通过，测试数据全部清理。
 - v1.5（2026-12-30）：本地体验打磨与运营看板闭环——① 稳定性：根治 PGlite `maxConnections=10` 被 Web/Worker 默认大连接池 idle 占满导致 CLI/新查询挂起的问题（PGlite socket 默认上限调 50、Prisma 默认补 `connection_limit=5`）。② 前台浏览与筛选：新增 `src/lib/browse-url.ts` 与 `queryPublicAssets`（支持分类子树、格式、`q` 相关性含 tags 权重、真实 `total` 分页与批量格式徽标）；首页加「按分类浏览」面板与格式筛选胶囊、每页 24 分页；**修复分类页 metadata 声明 `?format=` 筛选 noindex 但查询未实际过滤的不一致**，分类页补面包屑、子分类/同级导航胶囊、本分类搜索与保留筛选的分页链接；`/formats/<fmt>/` 改格式互切胶囊 + 说明文案 + 缩略图卡片 + `?q=`/`?page=` 分页；详情页加「相关资源」；顶栏加「分类」入口与移动端快捷行。③ 联盟计数与数据看板：`/go/:id/` 仅写 Redis 原子累加总点击与日 hash（失败不阻塞 302）；新增鉴权接口 `GET /api/admin/stats/` 与后台第 5 个 Tab「数据看板」（KPI 卡、14 天 SVG 双柱趋势、格式分布、渠道点击、Top 10 下载排行）。④ 验证：单测增至 18 个全通过，`pnpm verify:p0` 扩至 **157 项断言**全部通过（统一验证①～⑥分组编号，清理临时渠道 Redis 点击计数）；Playwright 截图核对桌面与 390px 移动端无横向溢出、0 JS 报错。文档修正 PGlite 并发上限、五 Tab、136 项断言等过时描述。
 - v1.6（2026-12-30）：参考 MakerWorld（makerworld.com/zh）的前端布局、视觉节奏与交互结构重构前台（不复制其商标素材，沿用 UISUM 品牌）：① 全局框架改为桌面固定 228px 左侧分类/格式导航栏 + 吸顶胶囊搜索顶栏 + 品牌绿 `#00ae42` 主行动色与墨色圆角激活胶囊，移动端改抽屉菜单与遮罩；根布局动态加载侧边导航数据并对失败降级。② 卡片改为无边框圆角正方形大图、悬浮缩放与「免费下载」浮标、单行标题与真实下载次数指标行（`queryPublicAssets` 批量 groupBy 附带 `downloads`，公开 `/api/search/` 返回字段不变）。③ 首页改深绿 Banner + 热门关键词 + 横向短名分类胶囊流 + 4/5 列网格；分类页与格式页统一胶囊与栅格风格；详情页改 `PreviewGallery` 主图缩略图切换画廊 + 右侧吸顶绿色下载面板 + 6 格技术参数表。④ 验证：`verify:p0` 扩至 **160 项断言**全部通过，单测 18 个通过，Playwright 实测桌面与移动端视觉、缩略图切换、一键下载与抽屉菜单均通过。
+- v1.7（2026-12-30）：管理后台界面重构——参考 Gemini 原型并经讨论定案为「深色侧栏 + 浅色内容区、6 项主菜单、Outbox 并入资源列表增强」。① 外壳：224px 可折叠（68px，localStorage 记忆）深色侧栏 + 品牌绿 `#00ae42` 激活项与主按钮/聚焦/图表配色，替换原顶部五 Tab 与蓝色主题；侧栏底部展示真实 IP 白名单与 12h 双令牌会话状态，移动端抽屉支持遮罩/Esc/按钮关闭。② 菜单合并：数据看板（默认首屏）/ 资源列表（Outbox 异常角标）/ 上传换包 / 侵权投诉（`takedowns_pending` 待办角标）/ 301 映射 / 只读分类树（子树计数与跳转筛选）。③ 列表与流程：资源行加 44×44 缩略图（`GET /api/admin/assets/` 返回 `thumb_url`）、mono 工程元信息、分类下拉子树筛选与「仅看异常同步」开关；新增琥珀色「下架并换包」动线（确认下架后自动绑定 `reuploadTarget` 跳上传页）；上传页新增 `.zip` 且 ≤ 50 MB 本地预检条。④ 验证：`typecheck`、18 单测、`verify:p0` 160 项断言全部通过；Playwright 实测侧栏折叠、6 菜单切换、下架并换包→取消→重新上架完整闭环并恢复原状态、移动端 390px 抽屉无溢出、0 JS 报错。另同步 v1.6 详情页微调：「侵权投诉 / 权利异议」置于下载卡右上角徽标行，「来源与授权」移入右侧栏下载面板下方（联盟与广告位之上）。

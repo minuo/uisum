@@ -143,7 +143,7 @@ export function TakedownsPanel({ onAssetsChanged }: { onAssetsChanged?: () => vo
                     <div className="adm-mono" style={{ fontSize: 12 }}>{t.target_url}</div>
                     {t.asset_slug ? (
                       <div style={{ marginTop: 4, fontSize: 12 }}>
-                        <a href={`/assets/${t.asset_slug}/`} target="_blank" rel="noreferrer" style={{ color: "#2563eb" }}>
+                        <a href={`/assets/${t.asset_slug}/`} target="_blank" rel="noreferrer" style={{ color: "#009438" }}>
                           {t.asset_title ?? t.asset_slug}
                         </a>{" "}
                         <span className="adm-muted">（当前：{ASSET_STATUS_LABEL[t.asset_status ?? ""] ?? t.asset_status ?? "未知"}）</span>
@@ -198,11 +198,11 @@ export function TakedownsPanel({ onAssetsChanged }: { onAssetsChanged?: () => vo
                         <p><strong>完整投诉说明：</strong></p>
                         <p style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{t.description}</p>
                         {t.evidence_url && (
-                          <p style={{ marginTop: 8 }}>权属证明：<a href={t.evidence_url} target="_blank" rel="noreferrer noopener" style={{ color: "#2563eb" }}>{t.evidence_url} ↗</a></p>
+                          <p style={{ marginTop: 8 }}>权属证明：<a href={t.evidence_url} target="_blank" rel="noreferrer noopener" style={{ color: "#009438" }}>{t.evidence_url} ↗</a></p>
                         )}
                         {t.admin_note && <p style={{ marginTop: 8 }}><strong>处理备注：</strong>{t.admin_note}（{t.resolved_at ? new Date(t.resolved_at).toLocaleString("zh-CN") : ""}）</p>}
                         <p style={{ marginTop: 8 }}>
-                          <a href={`/legal/takedown/?target=${encodeURIComponent(t.target_url)}`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "#2563eb" }}>查看公开投诉页 ↗</a>
+                          <a href={`/legal/takedown/?target=${encodeURIComponent(t.target_url)}`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "#009438" }}>查看公开投诉页 ↗</a>
                         </p>
                       </div>
                     </td>

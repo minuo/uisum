@@ -3,6 +3,17 @@ import { authorizeAdmin } from "@/lib/admin-auth";
 import { apiError, apiOk } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { toAssetKind } from "@/lib/kinds";
+import { publicAssetUrl } from "@/lib/env";
+
+// 提取列表小缩略图（sheets[0]），与前台 AssetCard 取图规则一致。
+function thumbUrlOf(preview: { sheets: unknown } | null): string | null {
+  if (!preview || !Array.isArray(preview.sheets) || preview.sheets.length === 0) return null;
+  const first = preview.sheets[0] as { url?: string; storage_key?: string } | undefined;
+  if (!first) return null;
+  if (first.url) return first.url.startsWith("http") ? first.url : publicAssetUrl(first.url);
+  if (first.storage_key) return publicAssetUrl(`/preview/${first.storage_key}`);
+  return null;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +50,7 @@ export async function GET(request: Request) {
     include: {
       categories: { include: { category: true } },
       files: true,
+      preview: { select: { sheets: true } },
       outboxEvents: {
         orderBy: { id: "desc" },
         take: 1,
@@ -63,6 +75,7 @@ export async function GET(request: Request) {
         version: Number(a.version),
         categories: a.categories.map((c) => c.category.slug),
         file_formats: [...new Set(a.files.map((f) => f.format))],
+        thumb_url: thumbUrlOf(a.preview),
         last_outbox: lastOutbox
           ? {
               version: Number(lastOutbox.version),

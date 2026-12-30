@@ -41,7 +41,7 @@ function TrendChart({ data }: { data: AdminDashboardStats["daily"] }) {
           const ckH = d.clicks > 0 ? Math.max(2, padTop + plotH - y(d.clicks)) : 0;
           return (
             <g key={d.date}>
-              <rect x={cx - barW - 1} y={y(d.downloads)} width={barW} height={dlH} rx={2} fill="#2563eb">
+              <rect x={cx - barW - 1} y={y(d.downloads)} width={barW} height={dlH} rx={2} fill="#00ae42">
                 <title>{`${d.date} 下载签发：${d.downloads}`}</title>
               </rect>
               <rect x={cx + 1} y={y(d.clicks)} width={barW} height={ckH} rx={2} fill="#10b981">
@@ -106,7 +106,7 @@ export function StatsPanel() {
             <p className="adm-card-sub">按 UTC 日期分桶；下载签发以签发凭证并写 download_logs 计，联盟点击按 /go/ 302 跳转折入计</p>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <span style={{ fontSize: 12, color: "#475569" }}><i style={{ display: "inline-block", width: 10, height: 10, background: "#2563eb", borderRadius: 2, marginRight: 5 }} />下载签发</span>
+            <span style={{ fontSize: 12, color: "#475569" }}><i style={{ display: "inline-block", width: 10, height: 10, background: "#00ae42", borderRadius: 2, marginRight: 5 }} />下载签发</span>
             <span style={{ fontSize: 12, color: "#475569" }}><i style={{ display: "inline-block", width: 10, height: 10, background: "#10b981", borderRadius: 2, marginRight: 5 }} />联盟点击</span>
             <button type="button" className="adm-btn adm-btn-sm" onClick={() => void load()} disabled={loading}>{loading ? "刷新中…" : "刷新数据"}</button>
           </div>
@@ -132,7 +132,7 @@ export function StatsPanel() {
                         <strong>{f.format}</strong><span className="adm-muted">{f.downloads} 次</span>
                       </div>
                       <div style={{ height: 8, borderRadius: 4, background: "#f1f5f9", overflow: "hidden" }}>
-                        <div style={{ width: `${Math.max(2, Math.round((f.downloads / maxFormatDl) * 100))}%`, height: "100%", background: "#2563eb" }} />
+                        <div style={{ width: `${Math.max(2, Math.round((f.downloads / maxFormatDl) * 100))}%`, height: "100%", background: "#00ae42" }} />
                       </div>
                     </div>
                   ))}
@@ -182,7 +182,7 @@ export function StatsPanel() {
                         <td><span className={`adm-badge adm-b-${a.status}`}>{a.status}</span></td>
                         <td><strong>{a.downloads}</strong></td>
                         <td>{a.unique_subjects}</td>
-                        <td><a href={`/assets/${a.slug}/`} target="_blank" rel="noreferrer" style={{ color: "#2563eb", fontSize: 12 }}>查看前台 ↗</a></td>
+                        <td><a href={`/assets/${a.slug}/`} target="_blank" rel="noreferrer" style={{ color: "#00ae42", fontSize: 12 }}>查看前台 ↗</a></td>
                       </tr>
                     ))}
                   </tbody>

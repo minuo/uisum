@@ -25,6 +25,7 @@ type AssetRow = {
   version: number;
   categories: string[];
   file_formats: string[];
+  thumb_url?: string | null;
   last_outbox: OutboxBrief;
   published_at: string | null;
   updated_at: string;
@@ -65,7 +66,37 @@ type Detail = {
 };
 type Msg = { type: "ok" | "warn" | "err" | "info"; text: string } | null;
 type EditState = { row: AssetRow; title: string; summary: string; tags: string } | null;
-type ReasonState = { row: AssetRow; action: "reject" | "unpublish"; reason: string } | null;
+type ReasonState = { row: AssetRow; action: "reject" | "unpublish"; reason: string; replaceAfter?: boolean } | null;
+type AdminTab = "stats" | "assets" | "upload" | "takedowns" | "redirects" | "categories";
+
+const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: "chart" | "list" | "upload" | "shield" | "link" | "tree" }> = [
+  { id: "stats", label: "数据看板", icon: "chart" },
+  { id: "assets", label: "资源列表", icon: "list" },
+  { id: "upload", label: "上传换包", icon: "upload" },
+  { id: "takedowns", label: "侵权投诉", icon: "shield" },
+  { id: "redirects", label: "301 映射", icon: "link" },
+  { id: "categories", label: "分类树", icon: "tree" },
+];
+
+function AdminNavIcon({ name }: { name: string }) {
+  const common = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  switch (name) {
+    case "chart":
+      return <svg {...common}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>;
+    case "list":
+      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M9 10v10" /></svg>;
+    case "upload":
+      return <svg {...common}><path d="M12 16V4m0 0L7 9m5-5 5 5" /><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></svg>;
+    case "shield":
+      return <svg {...common}><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3Z" /><path d="m9 12 2 2 4-4" /></svg>;
+    case "link":
+      return <svg {...common}><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>;
+    case "tree":
+      return <svg {...common}><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" /><path d="M12 8v4m-6 4v-4h12v4" /></svg>;
+    default:
+      return null;
+  }
+}
 
 const API = "/api/admin";
 const STATUS_LABELS: Record<string, string> = {
@@ -133,7 +164,11 @@ export default function AdminPage() {
   const [csrf, setCsrf] = useState("");
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"assets" | "upload" | "redirects" | "takedowns" | "stats">("assets");
+  const [tab, setTab] = useState<AdminTab>("stats");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [pendingTakedowns, setPendingTakedowns] = useState(0);
+  const [filterCategory, setFilterCategory] = useState("");
   const [reuploadTarget, setReuploadTarget] = useState<{ asset_id: number; slug: string } | null>(null);
   const [redirects, setRedirects] = useState<Array<{ id: number; from_path: string; to_path: string; http_status: number; note: string | null }>>([]);
   const [rdFrom, setRdFrom] = useState("");
@@ -197,6 +232,64 @@ export default function AdminPage() {
     }
   }, []);
 
+  const loadPendingTakedowns = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/stats/`, { credentials: "same-origin", cache: "no-store" });
+      if (res.ok) {
+        const data = await readJson(res);
+        setPendingTakedowns(Number(data.takedowns_pending ?? 0));
+      }
+    } catch {
+      // 角标获取失败不影响主流程
+    }
+  }, []);
+
+  const loadRedirects = useCallback(async () => {
+    try {
+      const list = await fetch(`${API}/redirects/`, { credentials: "same-origin" }).then((r) => r.json());
+      setRedirects(list.items ?? []);
+    } catch {
+      // 静默失败，界面保留旧列表
+    }
+  }, []);
+
+  // 侧栏折叠状态持久化（仅客户端读取，避免 SSR 水合不一致）
+  useEffect(() => {
+    try {
+      setSidebarCollapsed(window.localStorage.getItem("uisum_admin_nav_collapsed") === "1");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  function toggleSidebarCollapsed() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("uisum_admin_nav_collapsed", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
+  function switchTab(next: AdminTab) {
+    setTab(next);
+    setMobileNavOpen(false);
+    if (next === "redirects") void loadRedirects();
+    void loadPendingTakedowns();
+  }
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileNavOpen]);
+
   useEffect(() => {
     (async () => {
       const res = await fetch(`${API}/session/`, { credentials: "same-origin", cache: "no-store" });
@@ -208,6 +301,7 @@ export default function AdminPage() {
       try {
         await loadList("", "");
         await fetchCategories();
+        void loadPendingTakedowns();
       } catch (e) {
         setMsg({ type: "err", text: e instanceof Error ? e.message : String(e) });
       }
@@ -253,6 +347,7 @@ export default function AdminPage() {
       setMsg({ type: "ok", text: "登录成功，会话有效期 12 小时。" });
       await loadList("", "");
       await fetchCategories();
+      void loadPendingTakedowns();
     } catch (e) {
       setMsg({ type: "err", text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -280,6 +375,10 @@ export default function AdminPage() {
     e.preventDefault();
     if (!file) {
       setMsg({ type: "err", text: "请先选择本地预处理生成的 bundle.zip" });
+      return;
+    }
+    if (!/\.zip$/i.test(file.name) || file.size > 50 * 1024 * 1024) {
+      setMsg({ type: "err", text: "本地预检未通过：仅支持不超过 50 MB 的 .zip 压缩包" });
       return;
     }
     setBusy(true);
@@ -378,7 +477,7 @@ export default function AdminPage() {
     }
   }
 
-  async function runPublishLike(row: AssetRow, action: "publish" | "reject" | "unpublish", reason?: string) {
+  async function runPublishLike(row: AssetRow, action: "publish" | "reject" | "unpublish", reason?: string, replaceAfter = false) {
     setBusy(true);
     try {
       const url = action === "unpublish" ? `${API}/assets/${row.asset_id}/unpublish/` : `${API}/assets/${row.asset_id}/review/`;
@@ -415,9 +514,21 @@ export default function AdminPage() {
             type: "warn",
             text: `资源 #${row.asset_id} 已标记下架，但队列投递失败（queued=false）。下架事件已留 pending，补偿任务会补发；若长时间未同步可检查 Redis 与 Worker。`,
           });
+        } else if (replaceAfter) {
+          setMsg({ type: "ok", text: `资源 #${row.asset_id} 已下架。已进入换包重传模式，请上传新的 bundle.zip，校验通过并发布后重新上架。` });
         } else {
           setMsg({ type: "ok", text: `资源 #${row.asset_id} 已下架，Outbox 正在异步清理 sitemap 与缓存。` });
         }
+      }
+      if (action === "unpublish" && replaceAfter) {
+        setReuploadTarget({ asset_id: row.asset_id, slug: row.slug });
+        setFile(null);
+        setStepIndex(-1);
+        setStepFailed(false);
+        setSlugTouched(true);
+        if (inputRef.current) inputRef.current.value = "";
+        setTab("upload");
+        setMobileNavOpen(false);
       }
       await loadList();
       if (detailMap[row.asset_id]) await refreshDetail(row.asset_id);
@@ -428,16 +539,16 @@ export default function AdminPage() {
     }
   }
 
-  function openReasonModal(row: AssetRow, action: "reject" | "unpublish") {
-    setReasonState({ row, action, reason: "" });
+  function openReasonModal(row: AssetRow, action: "reject" | "unpublish", replaceAfter = false) {
+    setReasonState({ row, action, reason: "", replaceAfter });
   }
 
   async function submitReasonModal(e: React.FormEvent) {
     e.preventDefault();
     if (!reasonState) return;
-    const { row, action, reason } = reasonState;
+    const { row, action, reason, replaceAfter } = reasonState;
     setReasonState(null);
-    await runPublishLike(row, action, reason.trim() || undefined);
+    await runPublishLike(row, action, reason.trim() || undefined, Boolean(replaceAfter));
   }
 
   async function submitEdit(e: React.FormEvent) {
@@ -628,42 +739,130 @@ export default function AdminPage() {
   const statusCounts: Record<string, number> = {};
   for (const a of allAssets) statusCounts[a.status] = (statusCounts[a.status] ?? 0) + 1;
   const issueCount = allAssets.filter((a) => a.last_outbox && a.last_outbox.status !== "processed").length;
-  const displayedAssets = filterIssue ? assets.filter((a) => a.last_outbox && a.last_outbox.status !== "processed") : assets;
+  const matchesCategory = (rowCats: string[], slugFilter: string) =>
+    rowCats.some((c) => c === slugFilter || c.startsWith(`${slugFilter}/`));
+  const displayedAssets = assets.filter((a) => {
+    if (filterIssue && !(a.last_outbox && a.last_outbox.status !== "processed")) return false;
+    if (filterCategory && !matchesCategory(a.categories, filterCategory)) return false;
+    return true;
+  });
+  const activeNavItem = ADMIN_NAV_ITEMS.find((n) => n.id === tab) ?? ADMIN_NAV_ITEMS[0];
+  const filePrecheck = file
+    ? !/\.zip$/i.test(file.name)
+      ? { ok: false as const, text: "预检未通过：文件扩展名必须为 .zip" }
+      : file.size > 50 * 1024 * 1024
+        ? { ok: false as const, text: `预检未通过：${formatBytes(file.size)} 超出 50 MB 单包上限` }
+        : { ok: true as const, text: `本地预检通过：${file.name}（${formatBytes(file.size)}）· 单文件 ≤ 50 MB` }
+    : null;
+
+  // 分类树（最多 2 层）统计：按当前已加载资源去重计数
+  const categoryTree = categories
+    .filter((c) => !c.slug.includes("/"))
+    .map((parent) => {
+      const children = categories.filter((c) => c.slug.startsWith(`${parent.slug}/`));
+      const pubOf = (matchSlug: string) =>
+        new Set(allAssets.filter((a) => a.status === "published" && matchesCategory(a.categories, matchSlug)).map((a) => a.asset_id)).size;
+      const allOf = (matchSlug: string) =>
+        new Set(allAssets.filter((a) => matchesCategory(a.categories, matchSlug)).map((a) => a.asset_id)).size;
+      return {
+        parent,
+        pubCount: pubOf(parent.slug),
+        allCount: allOf(parent.slug),
+        children: children.map((ch) => ({ cat: ch, pubCount: pubOf(ch.slug), allCount: allOf(ch.slug) })),
+      };
+    });
 
   return (
     <div className="adm-page">
-      <header className="adm-header">
-        <div className="adm-header-inner">
-          <div className="adm-brand">
-            <h1>UISUM 管理后台</h1>
+      <div
+        className={`adm-sidebar-mask${mobileNavOpen ? " open" : ""}`}
+        onClick={() => setMobileNavOpen(false)}
+        aria-hidden="true"
+      />
+      <aside className={`adm-sidebar${sidebarCollapsed ? " collapsed" : ""}${mobileNavOpen ? " mobile-open" : ""}`} aria-label="后台主导航">
+        <div className="adm-sidebar-top">
+          <div className={`adm-sidebar-brand${sidebarCollapsed ? " justify-center" : ""}`}>
+            <span className="adm-sidebar-logo">U</span>
+            {!sidebarCollapsed && (
+              <div>
+                <div className="adm-sidebar-title">UISUM 控制台</div>
+                <div className="adm-sidebar-sub">Admin Console</div>
+              </div>
+            )}
+          </div>
+          {!sidebarCollapsed && <div className="adm-nav-group-label">工作台</div>}
+          <nav className="adm-nav">
+            {ADMIN_NAV_ITEMS.map((item) => {
+              const badge =
+                item.id === "takedowns" && pendingTakedowns > 0
+                  ? { text: pendingTakedowns > 99 ? "99+" : String(pendingTakedowns), warn: true }
+                  : item.id === "assets" && issueCount > 0
+                    ? { text: issueCount > 99 ? "99+" : String(issueCount), warn: false }
+                    : null;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={sidebarCollapsed ? item.label : undefined}
+                  aria-current={tab === item.id ? "page" : undefined}
+                  className={`adm-nav-item${tab === item.id ? " active" : ""}${sidebarCollapsed ? " justify-center" : ""}`}
+                  onClick={() => {
+                    if (item.id === "upload") {
+                      setReuploadTarget(null);
+                      setSlug("");
+                      setTitle("");
+                      setSummary("");
+                      setSlugTouched(false);
+                    }
+                    switchTab(item.id);
+                  }}
+                >
+                  <AdminNavIcon name={item.icon} />
+                  {!sidebarCollapsed && <span className="adm-nav-label">{item.label}</span>}
+                  {!sidebarCollapsed && badge && <span className={`adm-nav-badge${badge.warn ? " warn" : ""}`}>{badge.text}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+        <div className="adm-sidebar-bottom">
+          {!sidebarCollapsed && (
+            <div className="adm-security-note">
+              <div><span className="ok-dot" />IP 白名单校验已启用</div>
+              <div style={{ paddingLeft: 12, color: "#64748b" }}>双令牌会话 · 有效期 12h</div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="adm-collapse-btn"
+            onClick={() => {
+              if (window.innerWidth < 1024) {
+                setMobileNavOpen(false);
+                return;
+              }
+              toggleSidebarCollapsed();
+            }}
+            aria-label={sidebarCollapsed ? "展开侧栏" : "折叠侧栏"}
+            title={sidebarCollapsed ? "展开侧栏" : "折叠侧栏"}
+          >
+            {sidebarCollapsed ? "»" : "« 收起导航"}
+          </button>
+        </div>
+      </aside>
+
+      <div className={`adm-main${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+        <header className="adm-topbar">
+          <div className="adm-topbar-left">
+            <button type="button" className="adm-mobile-menu-btn" onClick={() => setMobileNavOpen(true)} aria-label="打开后台导航">☰</button>
+            <span className="adm-topbar-title">{tab === "upload" && reuploadTarget ? "上传换包（重传模式）" : activeNavItem?.label ?? "管理后台"}</span>
             <span className="adm-env">本地环境</span>
           </div>
-          <nav className="adm-tabs">
-            <button type="button" className={`adm-tab${tab === "assets" ? " active" : ""}`} onClick={() => setTab("assets")}>资源管理</button>
-            <button type="button" className={`adm-tab${tab === "upload" ? " active" : ""}`} onClick={() => { setReuploadTarget(null); setTab("upload"); }}>上传新资源</button>
-            <button
-              type="button"
-              className={`adm-tab${tab === "redirects" ? " active" : ""}`}
-              onClick={() => {
-                setTab("redirects");
-                fetch(`${API}/redirects/`, { credentials: "same-origin" })
-                  .then((r) => r.json())
-                  .then((d) => setRedirects(d.items ?? []))
-                  .catch(() => undefined);
-              }}
-            >
-              301 映射
-            </button>
-            <button type="button" className={`adm-tab${tab === "takedowns" ? " active" : ""}`} onClick={() => setTab("takedowns")}>侵权投诉</button>
-            <button type="button" className={`adm-tab${tab === "stats" ? " active" : ""}`} onClick={() => setTab("stats")}>数据看板</button>
-          </nav>
           <div className="adm-header-links">
             <a href="/" target="_blank" rel="noreferrer">前台首页 ↗</a>
             <a href="/sitemap-assets.xml" target="_blank" rel="noreferrer">sitemap ↗</a>
             <button className="adm-btn adm-btn-sm" onClick={handleLogout}>退出登录</button>
           </div>
-        </div>
-      </header>
+        </header>
 
       <div className="adm-shell">
         {msg && (
@@ -678,7 +877,7 @@ export default function AdminPage() {
         {tab === "assets" ? (
           <>
             <div className="adm-stats">
-              <button type="button" className={`adm-stat${filterStatus === "" && !filterIssue ? " active" : ""}`} onClick={() => { setFilterStatus(""); setFilterIssue(false); loadList("", filterQ).catch(() => undefined); }}>
+              <button type="button" className={`adm-stat${filterStatus === "" && !filterIssue && !filterCategory ? " active" : ""}`} onClick={() => { setFilterStatus(""); setFilterIssue(false); setFilterCategory(""); loadList("", filterQ).catch(() => undefined); }}>
                 <div className="adm-stat-num">{allAssets.length}</div>
                 <div className="adm-stat-label">全部资源</div>
               </button>
@@ -707,15 +906,33 @@ export default function AdminPage() {
               <div className="adm-bar" style={{ marginBottom: 14 }}>
                 <select
                   className="adm-select"
+                  aria-label="按状态筛选"
                   value={filterStatus}
                   onChange={(e) => { setFilterStatus(e.target.value); setFilterIssue(false); loadList(e.target.value, filterQ).catch((err) => setMsg({ type: "err", text: String(err) })); }}
                 >
                   <option value="">全部状态</option>
                   {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}（{k}）</option>)}
                 </select>
+                <select
+                  className="adm-select"
+                  aria-label="按分类筛选"
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  style={{ maxWidth: 190 }}
+                >
+                  <option value="">全部分类</option>
+                  {categories.filter((c) => !c.slug.includes("/")).map((p) => (
+                    <Fragment key={p.slug}>
+                      <option value={p.slug}>{p.name}（全部子类）</option>
+                      {categories.filter((ch) => ch.slug.startsWith(`${p.slug}/`)).map((ch) => (
+                        <option key={ch.slug} value={ch.slug}>　└ {ch.name}</option>
+                      ))}
+                    </Fragment>
+                  ))}
+                </select>
                 <input
                   className="adm-input"
-                  style={{ width: 240 }}
+                  style={{ width: 210 }}
                   value={filterQ}
                   onChange={(e) => setFilterQ(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") loadList(filterStatus, filterQ).catch(() => undefined); }}
@@ -723,55 +940,69 @@ export default function AdminPage() {
                 />
                 <button className="adm-btn" disabled={loadingList} onClick={() => loadList().catch((e) => setMsg({ type: "err", text: String(e) }))}>查询</button>
                 <button
+                  type="button"
+                  className={`adm-toggle-chip${filterIssue ? " active" : ""}`}
+                  aria-pressed={filterIssue}
+                  onClick={() => setFilterIssue((prev) => !prev)}
+                  title="仅显示最近一条 Outbox 事件未处理完成（pending / processing / failed）的资源"
+                >
+                  <span className="adm-toggle-dot" />仅看异常同步（{issueCount}）
+                </button>
+                <button
                   className="adm-btn"
                   disabled={loadingList}
-                  onClick={() => { setFilterStatus(""); setFilterIssue(false); setFilterQ(""); loadList("", "").then(() => setMsg({ type: "info", text: "列表已刷新" })).catch(() => undefined); }}
+                  onClick={() => { setFilterStatus(""); setFilterIssue(false); setFilterCategory(""); setFilterQ(""); loadList("", "").then(() => setMsg({ type: "info", text: "列表已刷新" })).catch(() => undefined); }}
                 >
-                  {loadingList ? "刷新中…" : "刷新"}
+                  {loadingList ? "刷新中…" : "重置 / 刷新"}
                 </button>
                 <div className="adm-bar-spacer" />
-                <button className="adm-btn adm-btn-primary" onClick={() => { setReuploadTarget(null); setTab("upload"); }}>+ 上传 bundle.zip</button>
+                <button className="adm-btn adm-btn-primary" onClick={() => { setReuploadTarget(null); setFile(null); setSlug(""); setSlugTouched(false); setTab("upload"); }}>+ 上传 bundle.zip</button>
               </div>
 
               <div className="adm-table-wrap">
                 <table className="adm-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 54 }}>ID</th>
-                      <th style={{ minWidth: 240 }}>资源</th>
+                      <th style={{ minWidth: 300 }}>资源</th>
                       <th style={{ minWidth: 110 }}>分类</th>
-                      <th style={{ minWidth: 100 }}>状态 / 预览</th>
-                      <th style={{ minWidth: 150 }}>缓存同步 (Outbox)</th>
+                      <th style={{ minWidth: 115 }}>状态 / 预览</th>
+                      <th style={{ minWidth: 165 }}>缓存同步 (Outbox)</th>
                       <th style={{ width: 96 }}>更新时间</th>
                       <th style={{ minWidth: 210 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     {displayedAssets.length === 0 && (
-                      <tr><td colSpan={7} className="adm-muted" style={{ padding: 32, textAlign: "center" }}>{loadingList ? "加载中…" : "暂无符合条件的资源"}</td></tr>
+                      <tr><td colSpan={6} className="adm-muted" style={{ padding: 32, textAlign: "center" }}>{loadingList ? "加载中…" : "暂无符合条件的资源"}</td></tr>
                     )}
                     {displayedAssets.map((row) => {
                       const expanded = Object.prototype.hasOwnProperty.call(detailMap, row.asset_id);
                       return (
                         <Fragment key={row.asset_id}>
                           <tr className="adm-row">
-                            <td className="adm-muted adm-mono">#{row.asset_id}</td>
                             <td>
-                              <div className="adm-title">{row.title}</div>
-                              <div className="adm-meta">
-                                <span className="adm-mono">{row.slug}</span>
-                                <span>·</span>
-                                <span>{row.kind}</span>
-                                <span>·</span>
-                                <span>{row.file_formats.join("/").toUpperCase() || "无文件"}</span>
-                                <span>·</span>
-                                <span>v{row.version}</span>
-                                {row.status === "published" && (
-                                  <>
-                                    <span>·</span>
-                                    <a href={`/assets/${row.slug}/`} target="_blank" rel="noreferrer">查看前台 ↗</a>
-                                  </>
+                              <div className="adm-asset-cell">
+                                {row.thumb_url ? (
+                                  <img src={row.thumb_url} alt="" className="adm-thumb" loading="lazy" />
+                                ) : (
+                                  <span className="adm-thumb-placeholder">无预览</span>
                                 )}
+                                <div className="adm-asset-info">
+                                  <div className="adm-title">{row.title}</div>
+                                  <div className="adm-meta">
+                                    <span className="adm-mono">#{row.asset_id} · {row.slug}</span>
+                                    <span>·</span>
+                                    <span>{row.kind.toUpperCase()}</span>
+                                    <span className="adm-mono">{row.file_formats.join("/").toUpperCase() || "-"}</span>
+                                    <span className="adm-mono">v{row.version}</span>
+                                    {row.status === "published" && (
+                                      <>
+                                        <span>·</span>
+                                        <a href={`/assets/${row.slug}/`} target="_blank" rel="noreferrer">查看前台 ↗</a>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td>
@@ -795,6 +1026,14 @@ export default function AdminPage() {
                                 {row.status === "published" && (
                                   <>
                                     <button className="adm-btn adm-btn-sm" disabled={busy} onClick={() => runPublishLike(row, "publish")} title="重发 ASSET_UPDATED 事件，刷新缓存与 sitemap">重同步</button>
+                                    <button
+                                      className="adm-btn adm-btn-warn adm-btn-sm"
+                                      disabled={busy}
+                                      onClick={() => openReasonModal(row, "unpublish", true)}
+                                      title="先下架当前线上版本并跳转上传页绑定该资源重传，新包发布后才重新上架"
+                                    >
+                                      下架并换包
+                                    </button>
                                     <button className="adm-btn adm-btn-danger adm-btn-sm" disabled={busy} onClick={() => openReasonModal(row, "unpublish")}>下架</button>
                                   </>
                                 )}
@@ -825,7 +1064,7 @@ export default function AdminPage() {
                           </tr>
                           {expanded && (
                             <tr className="adm-detail-row">
-                              <td colSpan={7}>{renderDetail(detailMap[row.asset_id] ?? null)}</td>
+                              <td colSpan={6}>{renderDetail(detailMap[row.asset_id] ?? null)}</td>
                             </tr>
                           )}
                         </Fragment>
@@ -852,7 +1091,17 @@ export default function AdminPage() {
               )}
             </div>
 
-            <div className="adm-steps">
+              {reuploadTarget && (
+                <div className="adm-reupload-box">
+                  <div>
+                    <div className="adm-muted">目标资源（已绑定重传，不新建草稿）</div>
+                    <div className="adm-mono" style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginTop: 3 }}>{reuploadTarget.slug}</div>
+                  </div>
+                  <span className="adm-badge adm-b-pending">资源 ID #{reuploadTarget.asset_id}</span>
+                </div>
+              )}
+
+              <div className="adm-steps">
               {UPLOAD_STEPS.map((label, i) => {
                 const cls = stepFailed && stepIndex === i ? " current" : i < stepIndex ? " done" : stepIndex === i ? " current" : "";
                 return (
@@ -879,6 +1128,12 @@ export default function AdminPage() {
                 )}
                 <input ref={inputRef} type="file" accept=".zip,application/zip" hidden onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
               </div>
+              {filePrecheck && (
+                <div className={`adm-precheck ${filePrecheck.ok ? "ok" : "err"}`} style={{ marginTop: -8 }} role="status">
+                  <span>{filePrecheck.ok ? "✓" : "✕"} {filePrecheck.text}</span>
+                  <span className="adm-mono" style={{ opacity: 0.75 }}>{filePrecheck.ok ? "READY → Worker 9 步校验" : "BLOCKED"}</span>
+                </div>
+              )}
 
               {!reuploadTarget && (
               <div className="adm-grid2">
@@ -1021,7 +1276,7 @@ export default function AdminPage() {
                     <td className="adm-mono">{r.to_path}</td>
                     <td>{r.http_status}</td>
                     <td className="adm-muted">{r.note ?? "-"}</td>
-                    <td><a href={r.from_path} target="_blank" rel="noreferrer" style={{ color: "#2563eb", fontSize: 12 }}>访问旧路径 ↗</a></td>
+                    <td><a href={r.from_path} target="_blank" rel="noreferrer" style={{ color: "#009438", fontSize: 12 }}>访问旧路径 ↗</a></td>
                   </tr>
                 ))}
                 {redirects.length === 0 && <tr><td colSpan={5} className="adm-muted" style={{ padding: 20, textAlign: "center" }}>暂无 301 映射记录</td></tr>}
@@ -1029,10 +1284,60 @@ export default function AdminPage() {
             </table>
           </div>
         ) : tab === "takedowns" ? (
-          <TakedownsPanel onAssetsChanged={() => void loadList(filterStatus, filterQ, true)} />
+          <TakedownsPanel
+            onAssetsChanged={() => {
+              void loadList(filterStatus, filterQ, true);
+              void loadPendingTakedowns();
+            }}
+          />
+        ) : tab === "categories" ? (
+          <div className="adm-card">
+            <div className="adm-card-head">
+              <div>
+                <h2>分类树（最多 2 层，只读）</h2>
+                <p className="adm-card-sub">
+                  meta.json 中 <code>classification.categories</code> 必须与下方数据库 slug 一致。计数按当前已加载资源（最多 200 条）去重统计，点「查看资源」可跳回列表按该分类子树筛选。
+                </p>
+              </div>
+              <button type="button" className="adm-btn adm-btn-sm" onClick={() => fetchCategories().catch(() => undefined)}>刷新分类</button>
+            </div>
+            {categoryTree.length === 0 ? (
+              <p className="adm-muted">数据库暂无分类，可执行 pnpm db:seed 初始化标准分类。</p>
+            ) : (
+              <div className="adm-tree-list">
+                {categoryTree.map(({ parent, pubCount, allCount, children }) => (
+                  <div key={parent.slug} className="adm-tree-parent">
+                    <div className="adm-tree-row parent">
+                      <span>▾ {parent.name}</span>
+                      <span className="adm-mono" style={{ color: "#64748b", fontWeight: 400 }}>{parent.slug}</span>
+                      <span className="adm-badge adm-b-draft">depth={parent.depth}</span>
+                      <span style={{ marginLeft: "auto" }} className="adm-muted">已上架 {pubCount} · 挂载合计 {allCount}</span>
+                      <button type="button" className="adm-btn adm-btn-sm" onClick={() => { setFilterCategory(parent.slug); setFilterIssue(false); setTab("assets"); }}>
+                        查看资源
+                      </button>
+                    </div>
+                    <div className="adm-tree-children">
+                      {children.map(({ cat, pubCount: cPub, allCount: cAll }) => (
+                        <div key={cat.slug} className="adm-tree-row">
+                          <span style={{ color: "#94a3b8" }}>└</span>
+                          <span style={{ color: "#1e293b" }}>{cat.name}</span>
+                          <span className="adm-mono" style={{ color: "#64748b" }}>{cat.slug}</span>
+                          <span style={{ marginLeft: "auto" }} className="adm-muted">已上架 {cPub} · 挂载 {cAll}</span>
+                          <button type="button" className="adm-btn adm-btn-sm" onClick={() => { setFilterCategory(cat.slug); setFilterIssue(false); setTab("assets"); }}>
+                            查看资源
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         ) : (
           <StatsPanel />
         )}
+      </div>
       </div>
 
       {editState && (
@@ -1073,7 +1378,13 @@ export default function AdminPage() {
         <div className="adm-modal-mask" onClick={() => !busy && setReasonState(null)}>
           <div className="adm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="adm-modal-head">
-              <h3>{reasonState.action === "reject" ? `退回资源 #${reasonState.row.asset_id}` : `下架资源 #${reasonState.row.asset_id}`}</h3>
+              <h3>
+                {reasonState.action === "reject"
+                  ? `退回资源 #${reasonState.row.asset_id}`
+                  : reasonState.replaceAfter
+                    ? `下架并换包 #${reasonState.row.asset_id}`
+                    : `下架资源 #${reasonState.row.asset_id}`}
+              </h3>
               <button type="button" className="adm-msg-close" onClick={() => setReasonState(null)}>×</button>
             </div>
             <form onSubmit={submitReasonModal}>
@@ -1087,13 +1398,18 @@ export default function AdminPage() {
                   placeholder={reasonState.action === "reject" ? "例如：尺寸参数有误 / 预览图不清晰" : "例如：临时下架修订 / 版权申诉核查"}
                 />
               </div>
-              {reasonState.action === "unpublish" && (
+              {reasonState.action === "unpublish" && !reasonState.replaceAfter && (
                 <p className="adm-muted" style={{ marginBottom: 0 }}>下架会同事务写入 ASSET_UNPUBLISHED Outbox，前台立即不可下载，sitemap 与缓存异步移除。</p>
+              )}
+              {reasonState.action === "unpublish" && reasonState.replaceAfter && (
+                <p className="adm-muted" style={{ marginBottom: 0, lineHeight: 1.7 }}>
+                  确认后将先下架该线上资源（前台立即不可下载，同步清理缓存与 sitemap），随后自动跳转到上传页并绑定该资源的 slug 与 ID；新包校验通过并点击「发布」后才会重新上架。
+                </p>
               )}
               <div className="adm-modal-actions">
                 <button type="button" className="adm-btn" onClick={() => setReasonState(null)}>取消</button>
-                <button type="submit" className={`adm-btn ${reasonState.action === "unpublish" ? "adm-btn-danger" : "adm-btn-primary"}`} disabled={busy}>
-                  确认{reasonState.action === "reject" ? "退回" : "下架"}
+                <button type="submit" className={`adm-btn ${reasonState.action === "unpublish" && !reasonState.replaceAfter ? "adm-btn-danger" : reasonState.replaceAfter ? "adm-btn-warn" : "adm-btn-primary"}`} disabled={busy}>
+                  {reasonState.action === "reject" ? "确认退回" : reasonState.replaceAfter ? "确认下架并去上传" : "确认下架"}
                 </button>
               </div>
             </form>
