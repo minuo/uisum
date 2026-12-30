@@ -4,6 +4,10 @@ export interface BrowseFilterParams {
   q?: string;
   format?: string;
   page?: number;
+  /** 公称压力筛选值（如 PN16，仅 categoryBrowseHref 输出为 pn） */
+  pressureRating?: string;
+  /** 公称尺寸筛选值（如 DN50 / M12 / 6204，仅 categoryBrowseHref 输出为 size） */
+  nominalSize?: string;
 }
 
 export function buildQueryString(entries: Array<[string, string | undefined]>): string {
@@ -32,10 +36,14 @@ export function homeBrowseHref(input: BrowseFilterParams): string {
 export function categoryBrowseHref(slugPath: string, input: BrowseFilterParams): string {
   const q = input.q?.trim();
   const format = input.format?.trim().toLowerCase();
+  const pressureRating = input.pressureRating?.trim();
+  const nominalSize = input.nominalSize?.trim();
   const page = input.page && input.page > 1 ? Math.floor(input.page) : 1;
   const base = page > 1 ? `/categories/${slugPath}/page/${page}/` : `/categories/${slugPath}/`;
   const qs = buildQueryString([
     ["format", format],
+    ["pn", pressureRating],
+    ["size", nominalSize],
     ["q", q],
   ]);
   return `${base}${qs}`;

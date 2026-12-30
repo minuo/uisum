@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { queryPublicAssets } from "@/lib/search";
 import { loadCategoryNavTree, loadPublishedFormatCounts, type CategoryNavNode } from "@/lib/category-browse";
 import { categoryBrowseHref } from "@/lib/browse-url";
+import { computeSpecFacets, parseNominalSizeParam, parsePressureRatingParam } from "@/lib/spec-facets";
 import { shortCategoryName, CATEGORY_TAGLINES } from "@/lib/category-meta";
 import { AssetCard, firstPreviewImageUrl } from "@/components/asset-card";
-import { FormatPills, Pagination } from "@/components/browse-filters";
+import { FormatPills, Pagination, SpecFacetBar } from "@/components/browse-filters";
 import { CategoryIcon, IconChevronRight, IconCube, IconSearch } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
@@ -84,19 +85,33 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
 
   const rawFormat = typeof filters.format === "string" ? filters.format.trim().toLowerCase() : "";
   const format = /^[a-z0-9]{1,12}$/.test(rawFormat) ? rawFormat : "";
+  const pressureRating = parsePressureRatingParam(filters.pn);
+  const nominalSize = parseNominalSizeParam(filters.size);
   const q = typeof filters.q === "string" ? filters.q.trim().slice(0, 100) : "";
 
-  const [{ items: assets, total }, navTree, formatCounts] = await Promise.all([
+  const categorySubtreeWhere = {
+    status: "published",
+    ...(format ? { files: { some: { format } } } : {}),
+    categories: { some: { category: { OR: [{ slug: parsed.slugPath }, { slug: { startsWith: `${parsed.slugPath}/` } }] } } },
+  };
+
+  const [{ items: assets, total }, navTree, formatCounts, facetMetaRows] = await Promise.all([
     queryPublicAssets({
       q,
       format,
       categorySlug: parsed.slugPath,
+      pressureRating,
+      nominalSize,
       take: PAGE_SIZE,
       skip: (parsed.page - 1) * PAGE_SIZE,
     }),
     loadCategoryNavTree(),
     loadPublishedFormatCounts(),
+    // 规格 facet 候选集按「当前分类（含子树）+ 格式」基础供给聚合，交叉计数在内存纯函数中完成
+    prisma.asset.findMany({ where: categorySubtreeWhere, select: { meta: true } }),
   ]);
+
+  const facets = computeSpecFacets(facetMetaRows, { pressureRating, nominalSize });
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (total === 0 ? parsed.page > 1 : parsed.page > totalPages) notFound();
@@ -112,7 +127,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
     ? (navTree.find((r) => currentNav.slug.startsWith(`${r.slug}/`))?.children ?? [])
     : [];
   const childNavs = currentNav?.children ?? [];
-  const hasActiveFilter = Boolean(format || q);
+  const hasActiveFilter = Boolean(format || q || pressureRating || nominalSize);
 
   return (
     <div className="space-y-6">
@@ -146,6 +161,8 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
 
           <form action={`/categories/${parsed.slugPath}/`} method="get" className="w-full max-w-xs">
             {format && <input type="hidden" name="format" value={format} />}
+            {pressureRating && <input type="hidden" name="pn" value={pressureRating} />}
+            {nominalSize && <input type="hidden" name="size" value={nominalSize} />}
             <div className="flex items-center gap-2 rounded-full bg-[#f3f4f6] px-3.5 py-2 transition focus-within:bg-white focus-within:ring-2 focus-within:ring-brand/40">
               <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#8a9099]" />
               <input
@@ -215,13 +232,26 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
           <FormatPills
             options={formatCounts}
             activeFormat={format}
-            makeHref={(f) => categoryBrowseHref(parsed.slugPath, { format: f, q })}
+            makeHref={(f) => categoryBrowseHref(parsed.slugPath, { format: f, q, pressureRating, nominalSize })}
           />
           {hasActiveFilter && (
             <a href={`/categories/${parsed.slugPath}/`} className="text-xs font-medium text-brand hover:underline">
               清除筛选
             </a>
           )}
+          <SpecFacetBar
+            {...facets}
+            activePressure={pressureRating}
+            activeSize={nominalSize}
+            makeHref={(next) =>
+              categoryBrowseHref(parsed.slugPath, {
+                format,
+                q,
+                pressureRating: next.pressureRating,
+                nominalSize: next.nominalSize,
+              })
+            }
+          />
         </div>
       </div>
 
@@ -258,7 +288,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
       <Pagination
         page={parsed.page}
         totalPages={totalPages}
-        makeHref={(p) => categoryBrowseHref(parsed.slugPath, { format, q, page: p })}
+        makeHref={(p) => categoryBrowseHref(parsed.slugPath, { format, q, pressureRating, nominalSize, page: p })}
       />
     </div>
   );

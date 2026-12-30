@@ -1,5 +1,6 @@
 // 服务端组件即可使用 next/link：保留无 JS 可抓取的真实 href，同时客户端切换不刷新整页。
 import Link from "next/link";
+import type { SpecFacetOption } from "@/lib/spec-facets";
 
 export function FormatPills({
   options,
@@ -36,6 +37,75 @@ export function FormatPills({
           </Link>
         );
       })}
+    </div>
+  );
+}
+
+export function SpecFacetBar({
+  pressureOptions,
+  sizeOptions,
+  activePressure,
+  activeSize,
+  showPressure,
+  showSize,
+  makeHref,
+}: {
+  pressureOptions: SpecFacetOption[];
+  sizeOptions: SpecFacetOption[];
+  activePressure: string;
+  activeSize: string;
+  showPressure: boolean;
+  showSize: boolean;
+  makeHref: (next: { pressureRating?: string; nominalSize?: string }) => string;
+}) {
+  if (!showPressure && !showSize) return null;
+  const pill = (active: boolean) =>
+    active
+      ? "inline-flex shrink-0 items-center rounded-full bg-ink px-3 py-1 text-xs font-medium text-white transition"
+      : "inline-flex shrink-0 items-center rounded-full bg-white px-3 py-1 text-xs text-[#4b5563] ring-1 ring-[#e8eaee] transition hover:bg-[#eef0f3] hover:text-ink";
+
+  return (
+    <div data-testid="spec-facet-bar" className="w-full space-y-2 border-t border-[#eef0f3] pt-2.5">
+      {showPressure && (
+        <div data-testid="facet-pressure" className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按公称压力筛选">
+          <span className="mr-1 text-xs text-[#8a9099]">公称压力</span>
+          {pressureOptions.map((opt) => {
+            const active = activePressure === opt.value;
+            return (
+              <Link
+                key={opt.value}
+                href={makeHref({ pressureRating: active ? undefined : opt.value, nominalSize: activeSize || undefined })}
+                scroll={false}
+                aria-current={active ? "true" : undefined}
+                title={active ? "再次点击取消公称压力筛选" : `筛选公称压力 ${opt.value}`}
+                className={pill(active)}
+              >
+                {opt.value} <span className={`ml-1 ${active ? "text-white/80" : "text-[#9ca3af]"}`}>{active ? "✓" : opt.count}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+      {showSize && (
+        <div data-testid="facet-size" className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按公称尺寸筛选">
+          <span className="mr-1 text-xs text-[#8a9099]">公称尺寸</span>
+          {sizeOptions.map((opt) => {
+            const active = activeSize === opt.value;
+            return (
+              <Link
+                key={opt.value}
+                href={makeHref({ pressureRating: activePressure || undefined, nominalSize: active ? undefined : opt.value })}
+                scroll={false}
+                aria-current={active ? "true" : undefined}
+                title={active ? "再次点击取消公称尺寸筛选" : `筛选公称尺寸 ${opt.value}`}
+                className={pill(active)}
+              >
+                {opt.value} <span className={`ml-1 ${active ? "text-white/80" : "text-[#9ca3af]"}`}>{active ? "✓" : opt.count}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

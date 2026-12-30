@@ -893,6 +893,47 @@ async function main() {
     const sealPage2Html = await sealPage2.text();
     assert(sealPage2.status === 200 && sealPage2Html.includes("/assets/") && sealPage2Html.includes("page/2"), "垫片分类超过 24 个单页容量后 /page/2/ 返回 200 并展示分页导航");
     assertEqual((await fetchRaw(`/categories/mechanical/seals/page/${Math.ceil(sealTotal / 24) + 1}/`)).status, 404, "按当前真实垫片总数计算的超页页码返回 404");
+
+    // ---------- 分类页规格参数 facet 筛选（pn / size，交叉计数、URL 参数保留与分页边界） ----------
+    const assetSlugsIn = (html: string): string[] =>
+      [...new Set([...html.matchAll(/href="\/assets\/([^/"]+)\/"/g)].map((m) => m[1]!))].sort();
+    const facetBaseRes = await fetchRaw("/categories/mechanical/flanges/");
+    const facetBaseHtml = await facetBaseRes.text();
+    assert(
+      facetBaseRes.status === 200 && facetBaseHtml.includes('data-testid="spec-facet-bar"') && facetBaseHtml.includes("pn=PN16") && facetBaseHtml.includes("size=DN50"),
+      "法兰分类页展示公称压力与公称尺寸规格筛选栏并生成可抓取链接",
+    );
+    const facetPnRes = await fetchRaw("/categories/mechanical/flanges/?pn=PN16");
+    const facetPnHtml = await facetPnRes.text();
+    const facetPnSlugs = assetSlugsIn(facetPnHtml);
+    assert(
+      facetPnRes.status === 200 &&
+        facetPnSlugs.length === 15 &&
+        facetPnSlugs.every((s) => s.endsWith("-pn16-flange")) &&
+        facetPnHtml.includes("pn=PN10") &&
+        facetPnHtml.includes("pn=PN25") &&
+        facetPnHtml.includes('content="noindex, follow"'),
+      "法兰分类 ?pn=PN16 仅列出 15 个 PN16 法兰、交叉计数仍保留其他压力选项且 noindex",
+    );
+    const facetComboHtml = await (await fetchRaw("/categories/mechanical/flanges/?pn=PN16&size=DN50")).text();
+    assert(assetSlugsIn(facetComboHtml).join(",") === "dn50-pn16-flange", "法兰分类 ?pn=PN16&size=DN50 双规格组合精确收敛到唯一资源");
+    const facetEmptyRes = await fetchRaw("/categories/mechanical/flanges/?pn=PN16&size=DN9999");
+    assert(
+      facetEmptyRes.status === 200 && (await facetEmptyRes.text()).includes("该分类暂无匹配模型"),
+      "无匹配组合的规格筛选第 1 页返回 200 与空态提示而非 404",
+    );
+    assertEqual((await fetchRaw("/categories/mechanical/flanges/page/2/?pn=PN16")).status, 404, "筛选后结果仅 15 个时其第 2 页正确返回 404");
+    const mechPn25Html = await (await fetchRaw("/categories/mechanical/?pn=PN25")).text();
+    assert(
+      mechPn25Html.includes("page/2/?pn=PN25") || mechPn25Html.includes("page/2/&amp;pn=PN25") || /page\/2\/\?[^"]*pn=PN25/.test(mechPn25Html),
+      "一级分类按 PN25 筛选出 30 个压力件时分页链接保留 pn=PN25 参数",
+    );
+    assertEqual((await fetchRaw("/categories/mechanical/page/2/?pn=PN25")).status, 200, "一级分类 ?pn=PN25 筛选后的第 2 页正常返回 200");
+    const fastenerFacetHtml = await (await fetchRaw("/categories/mechanical/fasteners/")).text();
+    assert(
+      fastenerFacetHtml.includes('data-testid="facet-size"') && fastenerFacetHtml.includes("size=M12") && !fastenerFacetHtml.includes('data-testid="facet-pressure"'),
+      "紧固件分类仅展示公称尺寸 M 系列筛选而不展示空的压力等级行",
+    );
     const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");

@@ -1,5 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { escapeLikePattern, tokenizeSearchQuery } from "./search-tokens";
+import { NOMINAL_SIZE_PATTERN, PRESSURE_RATING_PATTERN } from "./spec-facets";
 
 export interface PublicSearchItem {
   id: string;
@@ -26,6 +28,10 @@ export interface PublicBrowseQueryInput {
   q?: string;
   format?: string;
   categorySlug?: string;
+  /** 工程规格筛选：公称压力（如 PN16，匹配 meta.specs.pressure_rating） */
+  pressureRating?: string;
+  /** 工程规格筛选：公称尺寸（如 DN50 / M12，匹配 meta.specs.nominal_size） */
+  nominalSize?: string;
   sort?: "newest" | "title" | "relevance";
   take?: number;
   skip?: number;
@@ -73,17 +79,25 @@ export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<
   const tokens = tokenizeSearchQuery(q);
   const format = (input.format ?? "").trim().toLowerCase();
   const categorySlug = (input.categorySlug ?? "").trim();
+  const pressureRating = (input.pressureRating ?? "").trim();
+  const nominalSize = (input.nominalSize ?? "").trim();
+  const hasPressureFilter = PRESSURE_RATING_PATTERN.test(pressureRating);
+  const hasSizeFilter = NOMINAL_SIZE_PATTERN.test(nominalSize);
   const sort = input.sort ?? (tokens.length > 0 ? "relevance" : "newest");
   const take = Math.min(Math.max(input.take ?? 24, 1), 60);
   const skip = Math.max(input.skip ?? 0, 0);
 
   if (tokens.length === 0) {
-    const where = {
+    const specAnd: Prisma.AssetWhereInput[] = [];
+    if (hasPressureFilter) specAnd.push({ meta: { path: ["specs", "pressure_rating"], equals: pressureRating } });
+    if (hasSizeFilter) specAnd.push({ meta: { path: ["specs", "nominal_size"], equals: nominalSize } });
+    const where: Prisma.AssetWhereInput = {
       status: "published",
       ...(format && FORMAT_PATTERN.test(format) ? { files: { some: { format } } } : {}),
       ...(categorySlug
         ? { categories: { some: { category: { OR: [{ slug: categorySlug }, { slug: { startsWith: `${categorySlug}/` } }] } } } }
         : {}),
+      ...(specAnd.length > 0 ? { AND: specAnd } : {}),
     };
     const [rows, total] = await Promise.all([
       prisma.asset.findMany({
@@ -114,6 +128,12 @@ export async function queryPublicAssets(input: PublicBrowseQueryInput): Promise<
     const p1 = nextParam(categorySlug);
     const p2 = nextParam(`${categorySlug}/%`);
     conditions.push(`EXISTS (SELECT 1 FROM asset_categories ac JOIN categories c ON c.id = ac.category_id WHERE ac.asset_id = a.id AND (c.slug = ${p1} OR c.slug LIKE ${p2}))`);
+  }
+  if (hasPressureFilter) {
+    conditions.push(`a.meta #>> '{specs,pressure_rating}' = ${nextParam(pressureRating)}`);
+  }
+  if (hasSizeFilter) {
+    conditions.push(`a.meta #>> '{specs,nominal_size}' = ${nextParam(nominalSize)}`);
   }
   // 多关键词 AND：每个词都须在标题/摘要/slug/标签中命中子串（词序无关），不同词可分布在不同字段。
   const scoreParts: string[] = [];

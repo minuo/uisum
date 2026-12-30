@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.20（2026-12-31）
+- 版本：v1.21（2026-12-31）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -93,7 +93,7 @@ pnpm tsx src/scripts/build-dn65-ball-valve.ts  # 生成 DN65 PN16 球阀 STL+OBJ
 pnpm seed:parts              # 早期批量标准件脚本（螺母/弯头可用；其 PN10 法兰段为旧 C+f1 口径，法兰请勿再用它覆盖，统一用 catalog:build）
 pnpm catalog:build -- --family pl-pn16            # v1.16 尺寸目录批量生成器：从已核准尺寸表生成并走真实链路上架（已上架跳过）
 pnpm catalog:build -- --family pl-pn10 --rebuild  # 存量同 slug 走「下架→换包→Worker 校验→发布→Outbox」重建（ID/slug 不变）；--family 支持 pl-pn10/16/25、nut-6170、bearing-276、elbow-12459、gasket-pn10/16/25（或组合别名 gaskets）、all（轴承 --dn 按型号数字如 6204），另支持 --dry-run
-pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：277 项断言（自动干净退出），自动清理临时测试资源、分类、工单与临时 Redis 计数
+pnpm verify:p0               # P0 集成验证（需 4 个本地服务在线）：285 项断言（自动干净退出），自动清理临时测试资源、分类、工单与临时 Redis 计数
 rm -rf .next && pnpm build  # 本机 WorkBuddy 沙箱构建：新版安全删除垫片拦截 next build 内部递归 rm 报 EISDIR，需先 shell 清空 .next 再构建
 ```
 
@@ -267,7 +267,7 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - **验证 ④（301 / `/go/` / robots / 分类分页）**：301 登记尾斜杠规范化、自循环 400、旧路径访问返回 **301** 与正确 `Location`、GET 列表可查；`/go/` 正常 302 替换 `{tag}` 与 no-store、`javascript:` 目标返回 502、未知渠道 404；详情页含 `/go/` 链接且 `rel="sponsored nofollow"`；robots.txt 禁抓 `/api/`、`/go/`、`/admin/` 但**允许抓 `/preview/`**；父级分类页聚合子级资源且进 sitemap、`/page/1/` **308** 回基础页、越界页码 404、分类筛选参数 `noindex` canonical 回基础页。
    - **验证 ⑤（安全头 / 合规四页 / 下载幂等并发 / 投诉下架闭环）**：全站带 `X-Content-Type-Options: nosniff`；首页页脚含四个合规页真实链接且无「待上线前补齐」占位文案；`/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 均 200 + self canonical + index 且收录进 `sitemap-static.xml`（`sitemap.xml` 索引含 `sitemap-static.xml`）；详情页含带预填 `?target=` 的投诉链接与 `data-ad-slot="detail-sidebar"` 广告占位；非法 `Idempotency-Key` 返回 400，**8 个并发（本地 PGlite `maxConnections=50`、Prisma `connection_limit=5`，测试用 `Promise.allSettled` 等全部请求落地再清理）同幂等键请求全部 200、返回同一 `grant_token` 且 DB 仅 1 条凭证**；未鉴权访问后台投诉接口被拒；说明不足 20 字 400；蜜罐命中不入库；正式提单关联 `asset_id` → 后台「下架并结案」使资源立即 `unpublished`、工单 `actioned`、下载闸门 409 → 随机独立测试 IP 连发 6 次投诉验证前 5 次受理、第 6 次 429。
    - **验证 ⑥（前台筛选浏览、相关资源、联盟 Redis 计数与数据看板）**：首页含分类导览与格式胶囊、`/?format=stl` noindex + canonical `/`、无结果关键词空态；分类页 `?format=stl` 与 `?format=dxf` 按 Prisma 真实 count 过滤且 `noindex` + canonical 回基础分类页；父级子分类导航与二级面包屑/同级胶囊齐全；`/formats/stl/` 卡片与格式互切、`?q=DN65` 检索命中；详情「相关资源」不含自身链接且仍无 `3DModel`；临时渠道 `verify-stats` 2 次 `/go/` 跳转后 Redis 总键与当日 hash 精确为 2；`/api/admin/stats/` 未鉴权 401、鉴权后 200 且 14 天序列/下载统计/探针渠道/格式分布完整（脚本结束时连同 `verify-ok` 的临时点击计数一并 `DEL`/`HDEL` 清理，只保留 `demo-hardware`）。
-   - **最近实测**：2026-12-31 v1.20（R2-D1 法兰配套非金属平垫片目录扩充）本地实跑 **277 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**60 个单测**）通过。`verify:p0` 新增 7 项垫片断言（PN10/16/25 共 45 档 published 且 bbox `[D2,D2,T]`/压力等级/标准号一致、`DN100 PN25 垫片` 与乱序 `垫片 PN16 DN50` 多词精确隔离、DN50 PN16 垫片详情工程规格与 `D2=107/D1=61` 尺寸表、`mechanical/seals` 分类 ≥45 且 `/page/2/` 正常与动态超页 404）。Playwright 实测密封件分类第 1 页 24 卡、第 2 页正常、垫片详情 5 行尺寸表与 4 视角预览图全加载、`DN80 PN10 垫片` 搜索唯一命中垫片（排除法兰）、移动端 390px 无横向溢出、0 JS 报错并人工核对渲染截图。此前 v1.19 为 270 项断言、57 单测（R2-C 深沟球轴承与弯头目录扩充）。`verify:p0` 新增 8 项 R2-C 断言：GB/T 276 10 档轴承全部 published 且 bbox=`[D,D,B]`/型号规格一致、GB/T 12459 12 档弯头外径 D（含 DN65=73.0）与尺寸表一致且不设压力等级、`6205 轴承` 与 `DN125 弯头` 多词搜索精确区分、轴承与管件分类页展示扩充件、6204 与 DN65 弯头详情页规格表准确（DN65 弯头表格外径不含 76.1）。Playwright 实测轴承分类 11 件、管件分类 12 件、6204 详情 5 卡 5 行尺寸表与 4 视角预览图全加载、搜索 `6205 轴承` 唯一命中、移动端 390px 三页无横向溢出、0 JS 报错。此前 v1.18 为 262 项断言、48 单测（R2-B 螺母 8 档 + 通用目录管线）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**48 个单测**）通过。另将 `verify:p0` 正式投诉提单的固定 IP `203.0.113.52` 改为每轮随机 IP 并在失败时输出 HTTP 状态与响应体，避免同一小时内多次跑验证撞「每 IP 5 次/小时」限流（本轮已实测复现并通过修复后连续复跑验证）。此前 v1.17 为 259 项断言、45 单测。Playwright 实测法兰分类第 2 页 21 卡（45=24+21）、`/page/3/` 404、`dn100-pn25-flange` 详情 12 行规格表（D=235, d=162）与移动端 390px 无溢出、0 JS 报错。此前 v1.16 为 256 项断言。`verify:p0` 新增 11 项 R1-C 断言覆盖 PN10/PN16 各 15 档真实上架与几何 `bbox[2]=C` 及规格 C/d 一致性、跨压力等级多词搜索区分、法兰分页第 2 页与动态超页 404、DN300 PN10/PN16 `d` 差异规格展示，以及 `/api/search/` `take` 与真实 `total`；另有 Playwright 实测前台分页（第 1 页 24 个、第 2 页 6 个）、PN16 DN250 详情 6 卡+12 行尺寸表、WebP 预览图全加载、多词搜索仅命中目标、桌面与移动端 390px 无横向溢出、0 JS 报错。此前 v1.15 为 245 项断言、40 单测。`verify:p0` 新增 23 项断言覆盖资源列表分页切片无交集、`total`/`status_counts` 与 DB 一致、`#ID` 搜索、状态+关键词组合、父分类子树筛选、`mech` 前缀不误伤、`issue=1` 与 `issue_count` 同口径、越界页码自动收敛。Playwright 实测：后台资源列表状态 Tab 8 个、默认每页 20 分页（22 条拆第 1 页 20 + 第 2 页 2）、切每页 50 回到 1 页、分类筛选 chips 显中文「阀门与阀件」、预置「已上架 + DN65」旧筛选后从分类管理二级分类点「资源」跳转旧筛选完全清空、点二级分类右侧纯编辑面板+父级面包屑+0 新建表单、新建/编辑互斥、一级「+ 子类」父级锁定为 `机械零件（mechanical）`、创建临时二级分类成功自动进编辑态并在 UI 两步删除（0 残留）、「更多 ▾」菜单展开与点外部关闭全部正常，全程 **0 JS 报错**；测试后已上架 22、分类 9、#76 球阀保持 `published`。
+   - **最近实测**：2026-12-31 v1.21（R2-E 分类页规格参数 facet 筛选）本地实跑 **285 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**64 个单测**）通过。`verify:p0` 新增 8 项规格筛选断言（法兰 `?pn=PN16` 15 个且交叉计数保留 PN10/PN25 且 noindex、`?pn=PN16&size=DN50` 唯一命中、0 结果第 1 页 200 空态、筛选后超页 404、一级分类 PN25 分页链接保留参数与第 2 页 200、紧固件只显示尺寸行）。Playwright 实测 SPA 点击组合/取消/清除筛选/翻页保留 `pn`、移动端 390px 无横向溢出、0 JS 报错。此前 v1.20 为 277 项断言、60 单测（HG/T 20606 垫片 45 档），v1.19 为 270 项断言、57 单测（R2-C 轴承与弯头）。
 
 ---
 
@@ -279,8 +279,9 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
 | 用途 | 形式 | 索引策略 |
 |---|---|---|
 | 资源详情 | `/assets/<slug>/` | index，self canonical（建议 slug = 语义短语 + 短 ID，分类不进 URL） |
-| 分类归档 | `/categories/<slug>/`，最多两层 `/categories/<parent>/<child>/`（`slug` 对应 `categories.slug` 全路径，如 `/categories/mechanical/flanges/`）；父级页聚合自身与子分类资源；页面含面包屑、子分类导航胶囊（父级）或「父分类全部 + 同级切换」胶囊（子级）、格式筛选胶囊与本分类内 `?q=` 搜索框 | 有筛选参数（`?format=`、`?q=` 等）时 noindex 且 canonical 回基础分类页（**查询实际按 `format`/`q` 过滤结果**，非只改 meta），无筛选时 index、self canonical |
-| 分页 | `/categories/<slug>/page/2/`（每页 24 条；`/page/1/` 308 回基础分类页；超出页码 404） | index，self canonical（带 `?` 筛选参数时 `noindex, follow` 且 canonical 回基础分类页；分页链接自动携带 `format`/`q`） |
+| 分类归档 | `/categories/<slug>/`，最多两层 `/categories/<parent>/<child>/`（`slug` 对应 `categories.slug` 全路径，如 `/categories/mechanical/flanges/`）；父级页聚合自身与子分类资源；页面含面包屑、子分类导航胶囊（父级）或「父分类全部 + 同级切换」胶囊（子级）、格式筛选胶囊与本分类内 `?q=` 搜索框 | 有筛选参数（`?format=`、`?q=` 等）时 noindex 且 canonical 回基础分类页（**查询实际按 `format`/`q`/`pn`/`size` 过滤结果**，非只改 meta），无筛选时 index、self canonical |
+| 分页 | `/categories/<slug>/page/2/`（每页 24 条；`/page/1/` 308 回基础分类页；超出页码 404） | index，self canonical（带 `?` 筛选参数时 `noindex, follow` 且 canonical 回基础分类页；分页链接自动携带 `format`/`pn`/`size`/`q`） |
+| 规格参数筛选 | `?pn=PN16`（公称压力 `pressure_rating`，正则白名单 `^PN\d{1,3}$`）、`?size=DN50`（公称尺寸 `nominal_size`，白名单 `^[A-Za-z0-9][A-Za-z0-9./-]{0,29}$`） | 可组合、SPA 无刷新切换、再点一次取消单项；非法值忽略；筛选页 `noindex, follow` 且 canonical 回基础页；第 1 页 0 结果显示空态（200），超页 404 |
 | 搜索/筛选参数 | 首页 `?category=`、`?q=`、`?format=`、`?page=` 等 | noindex + canonical 回基础页；URL 统一由 `src/lib/browse-url.ts` 生成（省略空参数与第 1 页）；正式可收录落地页用 `/categories/<slug>/` |
 | facet 落地页 | `/formats/<fmt>/`（须同时满足 `config/facet-whitelist.json` 白名单与库内当前有已上架对应格式资源） | **非白名单或 0 供给格式返回 404**（防软空页；后续有资源上架该格式后自动恢复 200 与 `index, follow`）；有供给且无筛选参数时 `index, follow` + self canonical；带筛选参数（如 `?material=`、`?q=`、`?page=`）时 `noindex, follow` 且 canonical 回 `/formats/<fmt>/`；页面顶部格式切换胶囊只列真实有货的格式 |
 | 下载与跳转 | `/api/assets/:id/download/`、`/go/:id/` | `Disallow: /api/`、`/go/` + `noindex` |
@@ -442,7 +443,8 @@ bundle.zip（解压后的目录结构）
 | R2-B | 紧固件目录化：抽象品类通用 `CatalogJob` 管线（法兰/螺母统一 `--family`）；GB/T 6170-2015 优选 8 档螺母（M5–M24 不含非优选 M14），新建 M5/M6/M24（#149–151）+ 重建既有 5 个补 6 项 specs（ID/几何不变），并修复 `verify:p0` 提单固定 IP 撞小时限流问题 | ✅ 已完成（v1.18） | 48 单测、262 项 `verify:p0`、Playwright 紧固件 8 件/详情 6 行/移动端无溢出 |
 | R2-C | 轴承与弯头目录化：CAD 内核新增 `addRevolvedRing`；GB/T 276-2013 02 系列深沟球轴承 6201–6210 共 10 档新建上架（#156–165，`mechanical/bearings` 达 11 个含 #1）；核准 GB/T 12459-2017 表 2 Ⅰ系列 D/A 后弯头扩至 12 档（新建 8 个 #166–173，重建 #56–59 补 5 项 specs 并**修正 #57 DN65 外径 76.1→73.0**） | ✅ 已完成（v1.19） | 57 单测、270 项 `verify:p0`、Playwright 分类计数/5 卡 5 行详情/搜索唯一命中/移动端 390px 无溢出 0 JS 报错 |
 | R2-D | 法兰配套密封件目录化：HG/T 20606-2009 RF 非金属平垫片 PN10/16/25 各 15 档（与 45 个法兰一一配套），填充既有空分类 `mechanical/seals` | ✅ 已完成（v1.20） | 60 单测、277 项 `verify:p0`、Playwright 24+21 分页/5 行规格/搜索唯一命中/移动端无溢出 |
-| R2-E | 多部件阀门扩充（如截止阀/闸阀，须先核准 GB/T 12221 结构长度与法兰连接尺寸）与规格参数 facet 筛选（优先级 2 按需评估） | ⏳ 持续规划 | — |
+| R2-E | 分类页规格参数 facet 筛选（`pn` 公称压力 + `size` 公称尺寸，优先级 2 落地） | ✅ 已完成（v1.21） | 64 单测、285 项 `verify:p0`、Playwright SPA 点击/组合/取消/翻页保留参数/移动端无溢出 |
+| R2-F | 多部件阀门扩充（如截止阀/闸阀，须先核准 GB/T 12221 结构长度与法兰连接尺寸）或继续扩充其他标准件系列（如内六角螺栓 GB/T 70.1） | ⏳ 持续规划 | — |
 
 ---
 
@@ -458,6 +460,8 @@ bundle.zip（解压后的目录结构）
 ---
 
 ## 修订记录
+
+- v1.21（2026-12-31）：**R2-E 分类页工程规格参数 facet 筛选（优先级 2 落地）**。① 底层查询：`queryPublicAssets` 新增 `pressureRating` / `nominalSize` 入参，无关键词分支用 Prisma JSONB path 过滤（`path: ["specs","pressure_rating"]`），有关键词分支用参数化原生 SQL `a.meta #>> '{specs,pressure_rating}' = $n`，两种路径均已直连 PGlite 实测一致；参数先经 `src/lib/spec-facets.ts` 的 `PRESSURE_RATING_PATTERN`（`^PN\d{1,3}$`）与 `NOMINAL_SIZE_PATTERN` 白名单清洗，非法/注入串直接忽略。② URL 契约：`categoryBrowseHref` 新增可选 `pressureRating`/`nominalSize` 输出为 `?pn=`、`?size=`（省略空值与第 1 页，向后兼容旧调用零变化），格式胶囊、分页链接与分类内搜索表单全部保留 `pn`/`size`，点击规格胶囊自动回到第 1 页；筛选页沿用既有 `noindex, follow` + canonical 基础分类页规则。③ 交叉 facet 计数与 UI：新建纯函数 `computeSpecFacets`（`src/lib/spec-facets.ts`），按「当前分类（含子树）+ 已选格式」取 published `meta` 集合，压力计数基于已选尺寸子集统计、尺寸计数基于已选压力子集统计（保证**未激活胶囊上的数字精确等于「点击改选它后的结果数」**；已激活胶囊点击语义是取消筛选，故显示 `✓` 而非易误导计数）；候选按数值前缀自然排序（DN10<DN50<DN100、M8<M12），隐藏计数为 0 的未选项，仅当维度可选值 ≥2 或有有效选中值时渲染该行（如螺母分类只显示 `M` 尺寸行、不显示空压力行）。④ 测试与收口：新增 `tests/spec-facets.test.ts` 4 个用例，全量 **64 个单测**通过；`verify:p0` 新增 8 项断言（累计 **285 项全过**，覆盖双规格组合唯一命中、交叉计数其他压力项保留、0 结果第 1 页 200 空态、筛选后第 2 页 404、一级分类 `PN25` 筛选出 30 项时分页链接保留 `pn=PN25` 且第 2 页 200、紧固件页只显示尺寸行等；首轮曾因断言辅助 `assertEqual` 引用比较数组误判，改为字符串比对后通过）；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 均通过；Playwright 实测点击 `PN16`（SPA 无整页刷新且 15 个 PN16 法兰）→ 点 `DN50`（唯一 `dn50-pn16-flange`）→ 再点 `DN50` 取消尺寸保留 `PN16` → 清除筛选恢复 45 → 一级分类 `?pn=PN25` 点第 2 页 URL 保留 `pn=PN25`，移动端 390px 三个规格页均无横向溢出、**0 JS 报错**；数据库已上架仍为 122、Outbox 积压 0、Token 未改、Worker 未改。
 
 - v1.20（2026-12-31）：**R2-D 法兰配套 HG/T 20606 非金属平垫片目录化（45 个）**。① 尺寸核准：选用配套 HG/T 20592 法兰的行业标准 **HG/T 20606-2009 突面（RF）非金属平垫片**尺寸表（经西域 ehsy 3 个独立商品页完整表 + 震坤行 PN16 外径全序列与 `DN40 92×49×3`、`DN80 142×89×3` 单品规格共 4 个独立来源交叉核对；openstd 的 GB/T 9126.1-2023 表 2 因跨列合并文本错位且全文预览需登录外部账号未直接转录，但已核对 PN10/16/25 外径数值口径一致），收录 PN10/16/25 各 15 档 DN10–DN300。② 工程几何自洽校验：发现垫片外径 D2 严格等于配套法兰螺栓孔内切圆直径 `K−L`（46/51/61…，DN250 PN16=329、DN300 PN16=384 等差异完全吻合），在 `validateGasketRow` 中与 `FLANGE_FAMILIES` 直接代码绑定强校验（外径偏离 `K−L` 或内径大于法兰 RF 外径 `d` 立即拦截）。③ 建模与规格：单壳体平环柱体（内外圆各 180 段，`addPrism` 水密流形），厚度统一取标准推荐值 `T=3.0 mm`（notes 注明 1.5 mm 推荐规格与可选厚度范围、D1 为最大允许内径、无压缩变形），质量按无石棉纤维板参考密度 1.7 g/cm³ 估算；5 项尺寸 `specs`（`DN/D1/D2/T/d_RF`）与 `pressure_rating`，`part_type="非金属平垫片"`。④ CLI 与上架：`--family` 新增 `gasket-pn10/pn16/pn25` 及组合别名 `gaskets`（并支持组展开逻辑），45 个 dry-run 自检全过后真实新建上架 **45 个（ID #176–220），0 失败**。全站已上架 **77→122**（STL 122 / OBJ 1），原空分类 `mechanical/seals` 充实至 **45 个**并触发 `/page/2/`（24+21）分页。⑤ 测试与收口：单测新增 3 个垫片用例，全量 **60 个单测**通过；`verify:p0` 新增 7 项断言实跑 **277 项全过**（自动清理临时资源 #221）；`typecheck`、先 shell `rm -rf .next` 再 `pnpm build`、重启 Web 均通过；Playwright 实测密封件第 1 页 24 卡/第 2 页正常、垫片详情 5 行尺寸表与预览图全加载、`DN80 PN10 垫片` 搜索唯一命中（不混入法兰）、移动端 390px 无横向溢出、**0 JS 报错**。Token 未改，Worker 未改无需重启。
 
