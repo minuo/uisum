@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { adminHttpErrorMessage, readAdminJson } from "@/lib/admin-client-error";
 
 interface Ticket {
   id: number;
@@ -37,10 +38,10 @@ export function TakedownsPanel({ onAssetsChanged }: { onAssetsChanged?: () => vo
   const load = useCallback(async (st = statusFilter) => {
     try {
       const res = await fetch(`/api/admin/takedowns/?status=${st}`, { credentials: "same-origin" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message ?? "加载投诉工单失败");
-      setItems(data.items ?? []);
-      setCounts(data.counts ?? { pending: 0, actioned: 0, rejected: 0, total: 0 });
+      const data = await readAdminJson(res);
+      if (!res.ok) throw new Error(adminHttpErrorMessage(res, data));
+      setItems((data.items as Ticket[] | undefined) ?? []);
+      setCounts((data.counts as { pending: number; actioned: number; rejected: number; total: number } | undefined) ?? { pending: 0, actioned: 0, rejected: 0, total: 0 });
     } catch (e) {
       setMsg({ type: "err", text: e instanceof Error ? e.message : "加载失败" });
     }
@@ -59,8 +60,8 @@ export function TakedownsPanel({ onAssetsChanged }: { onAssetsChanged?: () => vo
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: actionModal.action, note: note || undefined }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message ?? "处理失败");
+      const data = await readAdminJson(res);
+      if (!res.ok) throw new Error(adminHttpErrorMessage(res, data));
       if (actionModal.action === "takedown") {
         if (data.queued === false && data.unpublished) {
           setMsg({ type: "warn", text: `工单 #${data.id} 已结案，资源已下架并写入待同步事件（pending），补偿任务会自动刷新缓存。` });

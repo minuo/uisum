@@ -4,7 +4,7 @@ import {
   categorySlugSegmentSchema,
   loadAdminCategoryItems,
 } from "@/lib/admin-categories";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -16,14 +16,15 @@ const createSchema = z.object({
   is_visible: z.boolean().optional().default(true),
 });
 
-export async function GET(request: Request) {
+export const GET = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   return apiOk(request, { items: await loadAdminCategoryItems() });
-}
+
+});
 
 // 新建一级或二级分类：二级 slug 只传末段，完整 slug 自动拼为 parentSlug/segment；新建后排在同级末尾。
-export async function POST(request: Request) {
+export const POST = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const raw = await request.json().catch(() => null);
@@ -75,4 +76,5 @@ export async function POST(request: Request) {
     }
     throw err;
   }
-}
+
+});

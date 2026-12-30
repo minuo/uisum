@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ const schema = z.object({
   note: z.string().max(200).optional(),
 }).refine((v) => v.from_path !== v.to_path, { message: "源路径与目标路径不能相同（防自循环）" });
 
-export async function GET(request: Request) {
+export const GET = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const rows = await prisma.urlRedirect.findMany({ orderBy: { id: "desc" }, take: 200 });
@@ -37,10 +37,11 @@ export async function GET(request: Request) {
       note: r.note,
     })),
   });
-}
+
+});
 
 // B4-04 §4.3：登记 301 映射；未匹配现有路由的旧 URL 由 src/app/[...slug]/route.ts 查询本表返回 301。
-export async function POST(request: Request) {
+export const POST = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
 
@@ -65,4 +66,5 @@ export async function POST(request: Request) {
   } catch {
     return apiError(request, 409, "REDIRECT_CONFLICT", "from_path 已存在或违反约束");
   }
-}
+
+});

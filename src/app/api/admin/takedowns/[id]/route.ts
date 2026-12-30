@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { commitAssetEvent, OUTBOX_EVENT } from "@/lib/outbox";
 
@@ -11,7 +11,7 @@ const bodySchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export const POST = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -80,4 +80,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     unpublished,
     queued,
   });
-}
+
+});

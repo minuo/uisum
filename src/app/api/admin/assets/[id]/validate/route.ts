@@ -1,12 +1,12 @@
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { getP0Queue, JOBS } from "@/worker/queues";
 
 export const dynamic = "force-dynamic";
 
 // 运维重试入口：Worker 直接回写校验结果，失败或需重跑时由此重新入队。
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export const POST = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -23,4 +23,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     { jobId: `validate:${toJsonId(assetId)}:${Date.now()}` },
   );
   return apiOk(request, { asset_id: toJsonId(assetId), status: "validating" });
-}
+
+});

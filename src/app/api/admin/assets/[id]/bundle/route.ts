@@ -1,5 +1,5 @@
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { env } from "@/lib/env";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { putObject } from "@/lib/storage";
@@ -7,7 +7,7 @@ import { putObject } from "@/lib/storage";
 export const dynamic = "force-dynamic";
 
 // 验证期整体 PUT（≤50 MB），不做分片；生产改用 S3 presigned PUT。
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export const POST = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -40,4 +40,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   });
 
   return apiOk(request, { asset_id: toJsonId(assetId), bundle_zip_key: bundleKey, status: "uploaded" });
-}
+
+});

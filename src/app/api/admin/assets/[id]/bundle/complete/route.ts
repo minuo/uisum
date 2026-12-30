@@ -1,5 +1,5 @@
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { getP0Queue, JOBS } from "@/worker/queues";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 // 宣告 bundle.zip 上传完成，投递 BullMQ 校验任务（B4-04 §4.3）。
 // - jobId 用时间戳后缀而非 version：同一 version 下 rejected 重传不会被 BullMQ 完成态去重；
 // - 原子条件更新抢占 validating，投递失败回滚为 uploaded（不卡死、可重试）。
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export const POST = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -38,4 +38,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   return apiOk(request, { asset_id: toJsonId(assetId), status: "validating", job_id: jobId });
-}
+
+});

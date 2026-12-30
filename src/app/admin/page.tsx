@@ -4,6 +4,13 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { TakedownsPanel } from "./takedowns-panel";
 import { StatsPanel } from "./stats-panel";
 import { CategoriesPanel, type AdminCategory } from "./categories-panel";
+import {
+  AdminApiError,
+  adminHttpErrorMessage,
+  assertAdminResponseOk,
+  readAdminJson,
+  type ExistingAssetRef,
+} from "@/lib/admin-client-error";
 
 type Category = AdminCategory;
 type OutboxBrief = {
@@ -65,9 +72,9 @@ type Detail = {
   outbox: DetailOutbox[];
   preview: unknown;
 };
-type Msg = { type: "ok" | "warn" | "err" | "info"; text: string } | null;
+type Msg = { type: "ok" | "warn" | "err" | "info"; text: string; conflictAsset?: ExistingAssetRef | null } | null;
 type EditState = { row: AssetRow; title: string; summary: string; tags: string } | null;
-type ReasonState = { row: AssetRow; action: "reject" | "unpublish"; reason: string; replaceAfter?: boolean } | null;
+type ReasonState = { row: AssetRow; action: "reject" | "unpublish"; reason: string; replaceAfter?: boolean; keepFile?: boolean } | null;
 type AdminTab = "stats" | "assets" | "upload" | "takedowns" | "redirects" | "categories";
 
 const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: "chart" | "list" | "upload" | "shield" | "link" | "tree" }> = [
@@ -152,17 +159,11 @@ function formatBytes(bytes: number): string {
 }
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
-  const text = await res.text();
-  try {
-    return JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return { error: { message: text || `HTTP ${res.status}` } };
-  }
+  return readAdminJson(res);
 }
 
 function errorMessage(res: Response, data: Record<string, unknown>): string {
-  const err = (data as { error?: { code?: string; message?: string } }).error;
-  return err ? `${err.code ?? res.status}: ${err.message ?? "请求失败"}` : `HTTP ${res.status}`;
+  return adminHttpErrorMessage(res, data);
 }
 
 export default function AdminPage() {
@@ -179,6 +180,7 @@ export default function AdminPage() {
   const [pendingTakedowns, setPendingTakedowns] = useState(0);
   const [filterCategory, setFilterCategory] = useState("");
   const [reuploadTarget, setReuploadTarget] = useState<{ asset_id: number; slug: string } | null>(null);
+  const [remoteDup, setRemoteDup] = useState<{ slug: string; asset: AssetRow | null } | null>(null);
   const [redirects, setRedirects] = useState<Array<{ id: number; from_path: string; to_path: string; http_status: number; note: string | null }>>([]);
   const [rdFrom, setRdFrom] = useState("");
   const [rdTo, setRdTo] = useState("");
@@ -321,6 +323,24 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 新建上传页输入/自动填入 slug 时，防抖精确查询是否已被占用（避免仅依赖内存列表漏掉新开草稿）
+  useEffect(() => {
+    if (authed !== true || tab !== "upload" || reuploadTarget || !slug) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`${API}/assets/?slug=${encodeURIComponent(slug)}&limit=5`, { credentials: "same-origin", cache: "no-store" })
+        .then(async (res) => (res.ok ? ((await readJson(res)).items as AssetRow[] | undefined) ?? [] : []))
+        .then((items) => {
+          if (!cancelled) setRemoteDup({ slug, asset: items.find((a) => a.slug === slug) ?? null });
+        })
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [authed, tab, reuploadTarget, slug]);
+
   // 成功/提示类消息 6 秒自动消隐，错误与警告保留手动关闭。
   useEffect(() => {
     if (!msg || msg.type === "err" || msg.type === "warn") return;
@@ -402,6 +422,24 @@ export default function AdminPage() {
       if (reuploadTarget) {
         assetId = reuploadTarget.asset_id;
       } else {
+        // 预检 1：精确查重 slug，提前用中文说明占用方并给出换包按钮，不打到数据库唯一键异常
+        const dupCheck = await fetch(`${API}/assets/?slug=${encodeURIComponent(slug)}&limit=5`, {
+          credentials: "same-origin", cache: "no-store",
+        });
+        const dupData = await readJson(dupCheck);
+        if (dupCheck.ok && Array.isArray(dupData.items)) {
+          const dup = (dupData.items as AssetRow[]).find((a) => a.slug === slug);
+          if (dup) {
+            const statusLabel = STATUS_LABELS[dup.status] ?? dup.status;
+            throw new AdminApiError(409, {
+              error: {
+                code: "SLUG_CONFLICT",
+                message: `URL slug「${slug}」已被资源 #${dup.asset_id}《${dup.title}》（当前状态：${statusLabel}）占用，不能重复新建。若这是同一模型的更新包，请点下方按钮改用「下架换包 / 重传」；若是一款新模型，请修改 slug。`,
+                details: { existing_asset: { asset_id: dup.asset_id, slug: dup.slug, title: dup.title, status: dup.status } },
+              },
+            });
+          }
+        }
         const createRes = await fetch(`${API}/assets/`, {
           method: "POST",
           credentials: "same-origin",
@@ -418,7 +456,7 @@ export default function AdminPage() {
           }),
         });
         const created = await readJson(createRes);
-        if (!createRes.ok) throw new Error(errorMessage(createRes, created));
+        if (!createRes.ok) assertAdminResponseOk(createRes, created);
         assetId = Number(created.asset_id);
       }
 
@@ -482,14 +520,19 @@ export default function AdminPage() {
       }
     } catch (e) {
       setStepFailed(true);
-      setMsg({ type: "err", text: e instanceof Error ? e.message : String(e) });
+      const conflictAsset = e instanceof AdminApiError ? e.existingAsset : null;
+      setMsg({
+        type: "err",
+        text: e instanceof Error ? e.message : String(e),
+        conflictAsset,
+      });
       await loadList().catch(() => undefined);
     } finally {
       setBusy(false);
     }
   }
 
-  async function runPublishLike(row: AssetRow, action: "publish" | "reject" | "unpublish", reason?: string, replaceAfter = false) {
+  async function runPublishLike(row: AssetRow, action: "publish" | "reject" | "unpublish", reason?: string, replaceAfter = false, keepFile = false) {
     setBusy(true);
     try {
       const url = action === "unpublish" ? `${API}/assets/${row.asset_id}/unpublish/` : `${API}/assets/${row.asset_id}/review/`;
@@ -527,18 +570,25 @@ export default function AdminPage() {
             text: `资源 #${row.asset_id} 已标记下架，但队列投递失败（queued=false）。下架事件已留 pending，补偿任务会补发；若长时间未同步可检查 Redis 与 Worker。`,
           });
         } else if (replaceAfter) {
-          setMsg({ type: "ok", text: `资源 #${row.asset_id} 已下架。已进入换包重传模式，请上传新的 bundle.zip，校验通过并发布后重新上架。` });
+          setMsg({
+            type: "ok",
+            text: keepFile
+              ? `资源 #${row.asset_id} 已下架。已进入换包重传模式，并已保留你刚选的 zip，直接点击「重传 bundle 并重新校验」即可。`
+              : `资源 #${row.asset_id} 已下架。已进入换包重传模式，请上传新的 bundle.zip，校验通过并发布后重新上架。`,
+          });
         } else {
           setMsg({ type: "ok", text: `资源 #${row.asset_id} 已下架，Outbox 正在异步清理 sitemap 与缓存。` });
         }
       }
       if (action === "unpublish" && replaceAfter) {
         setReuploadTarget({ asset_id: row.asset_id, slug: row.slug });
-        setFile(null);
+        if (!keepFile) {
+          setFile(null);
+          if (inputRef.current) inputRef.current.value = "";
+        }
         setStepIndex(-1);
         setStepFailed(false);
         setSlugTouched(true);
-        if (inputRef.current) inputRef.current.value = "";
         setTab("upload");
         setMobileNavOpen(false);
       }
@@ -551,16 +601,70 @@ export default function AdminPage() {
     }
   }
 
-  function openReasonModal(row: AssetRow, action: "reject" | "unpublish", replaceAfter = false) {
-    setReasonState({ row, action, reason: "", replaceAfter });
+  function openReasonModal(row: AssetRow, action: "reject" | "unpublish", replaceAfter = false, keepFile = false) {
+    setReasonState({ row, action, reason: "", replaceAfter, keepFile });
   }
 
   async function submitReasonModal(e: React.FormEvent) {
     e.preventDefault();
     if (!reasonState) return;
-    const { row, action, reason, replaceAfter } = reasonState;
+    const { row, action, reason, replaceAfter, keepFile } = reasonState;
     setReasonState(null);
-    await runPublishLike(row, action, reason.trim() || undefined, Boolean(replaceAfter));
+    await runPublishLike(row, action, reason.trim() || undefined, Boolean(replaceAfter), Boolean(keepFile));
+  }
+
+  // slug 冲突时的一键处理：已上架→下架换包（保留当前 zip）；草稿/退回/已下架→直接重传；校验中/待审核→去列表定位
+  function runConflictPrimaryAction(ref: ExistingAssetRef) {
+    const fullRow = allAssets.find((a) => a.asset_id === ref.asset_id);
+    if (ref.status === "published" || ref.status === "unpublished") {
+      if (ref.status === "published") {
+        if (!fullRow) {
+          setFilterStatus(""); setFilterCategory(""); setFilterIssue(false); setFilterQ(ref.slug); setTab("assets");
+          void loadList("", ref.slug);
+          return;
+        }
+        openReasonModal(fullRow, "unpublish", true, true);
+        return;
+      }
+    }
+    if (["draft", "rejected", "unpublished"].includes(ref.status)) {
+      setReuploadTarget({ asset_id: ref.asset_id, slug: ref.slug });
+      setStepIndex(-1);
+      setStepFailed(false);
+      setTab("upload");
+      setMobileNavOpen(false);
+      setMsg({
+        type: "info",
+        text: `已切换为重传资源 #${ref.asset_id}（复用原记录，不新建草稿），当前选中的 zip 已保留。点击「重传 bundle 并重新校验」即可继续。`,
+      });
+      return;
+    }
+    setFilterStatus("");
+    setFilterCategory("");
+    setFilterIssue(false);
+    setFilterQ(ref.slug);
+    setTab("assets");
+    setMobileNavOpen(false);
+    void loadList("", ref.slug).catch(() => undefined);
+    setMsg({
+      type: "info",
+      text: `已定位到资源 #${ref.asset_id}《${ref.title}》（当前状态：${STATUS_LABELS[ref.status] ?? ref.status}）。若正在校验请稍候；若待审核，可先「退回」或在列表操作换包。`,
+    });
+  }
+
+  function openConflictInList(ref: ExistingAssetRef) {
+    setFilterStatus("");
+    setFilterCategory("");
+    setFilterIssue(false);
+    setFilterQ(ref.slug);
+    setTab("assets");
+    void loadList("", ref.slug).catch(() => undefined);
+  }
+
+  function conflictPrimaryLabel(ref: ExistingAssetRef): string {
+    if (ref.status === "published") return "下架该资源并换包（用当前 zip）";
+    if (["draft", "rejected", "unpublished"].includes(ref.status)) return `直接重传到资源 #${ref.asset_id}（用当前 zip）`;
+    return `去资源列表处理 #${ref.asset_id}`;
   }
 
   async function submitEdit(e: React.FormEvent) {
@@ -759,6 +863,9 @@ export default function AdminPage() {
     return true;
   });
   const activeNavItem = ADMIN_NAV_ITEMS.find((n) => n.id === tab) ?? ADMIN_NAV_ITEMS[0];
+  const dupAsset = !reuploadTarget && slug
+    ? (remoteDup && remoteDup.slug === slug ? remoteDup.asset : (allAssets.find((a) => a.slug === slug) ?? null))
+    : null;
   const filePrecheck = file
     ? !/\.zip$/i.test(file.name)
       ? { ok: false as const, text: "预检未通过：文件扩展名必须为 .zip" }
@@ -907,7 +1014,19 @@ export default function AdminPage() {
         {msg && (
           <div className="adm-msg-wrap">
             <div className={`adm-msg adm-msg-${msg.type}`}>
-              <span>{msg.text}</span>
+              <div className="adm-msg-body">
+                <div>{msg.text}</div>
+                {msg.conflictAsset && (
+                  <div className="adm-msg-actions" data-testid="conflict-msg-actions">
+                    <button type="button" className="adm-btn adm-btn-sm adm-btn-primary" disabled={busy} onClick={() => runConflictPrimaryAction(msg.conflictAsset!)}>
+                      {conflictPrimaryLabel(msg.conflictAsset)}
+                    </button>
+                    <button type="button" className="adm-btn adm-btn-sm" onClick={() => openConflictInList(msg.conflictAsset!)}>
+                      在列表查看该资源
+                    </button>
+                  </div>
+                )}
+              </div>
               <button type="button" className="adm-msg-close" onClick={() => setMsg(null)} aria-label="关闭提示">×</button>
             </div>
           </div>
@@ -1209,6 +1328,30 @@ export default function AdminPage() {
                 </div>
               </div>
               )}
+              {dupAsset && (() => {
+                const dup = dupAsset;
+                return (
+                  <div className="adm-dup-box" role="alert" data-testid="duplicate-slug-hint">
+                    <div className="adm-dup-title">⚠ 该 slug 已存在，不能重复新建同名资源</div>
+                    <div className="adm-dup-desc">
+                      已被现有资源 <strong>#{dup.asset_id}《{dup.title}》</strong>（当前状态：<strong>{STATUS_LABELS[dup.status] ?? dup.status}</strong>）占用。
+                      {dup.status === "published"
+                        ? "若这是同一模型的更新包，请改用「下架并换包」：先临时下架线上旧包，用当前 zip 重传并校验通过后重新发布上架。"
+                        : ["draft", "rejected", "unpublished"].includes(dup.status)
+                          ? "若要继续完善这条记录，请直接复用它的重传模式，不要另建草稿。"
+                          : "该资源正在流转中（校验中或待审核），可先去资源列表查看其状态。"}
+                    </div>
+                    <div className="adm-dup-actions">
+                      <button type="button" className="adm-btn adm-btn-sm adm-btn-primary" disabled={busy} onClick={() => runConflictPrimaryAction({ asset_id: dup.asset_id, slug: dup.slug, title: dup.title, status: dup.status })}>
+                        {conflictPrimaryLabel(dup)}
+                      </button>
+                      <button type="button" className="adm-btn adm-btn-sm" onClick={() => openConflictInList({ asset_id: dup.asset_id, slug: dup.slug, title: dup.title, status: dup.status })}>
+                        去列表查看 #{dup.asset_id}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
               {!reuploadTarget && (
                 <p className="adm-muted" style={{ marginTop: 8, marginBottom: 4 }}>
                   说明：上方草稿字段仅用于预建记录，Worker 校验通过后标题/摘要/标签/声明与分类统一以 meta.json 为准；分类留空也会按 meta.json 自动挂载。

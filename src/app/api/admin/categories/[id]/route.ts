@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authorizeAdmin } from "@/lib/admin-auth";
 import { loadAdminCategoryItems } from "@/lib/admin-categories";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ const patchSchema = z
     message: "至少提供一个修改字段（name / is_visible / move）",
   });
 
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+export const PATCH = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -82,10 +82,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   if (!result.found) return apiError(request, 404, "CATEGORY_NOT_FOUND", "分类不存在");
   return apiOk(request, { ok: true, moved: result.moved, items: await loadAdminCategoryItems() });
-}
+
+});
 
 // 受保护删除：仅允许删除无子分类且未挂载任何资源的空分类（与 FK onDelete: Restrict 一致并给出可读原因）。
-export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+export const DELETE = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -115,4 +116,5 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
   await prisma.category.delete({ where: { id } });
   return apiOk(request, { deleted: true, items: await loadAdminCategoryItems() });
-}
+
+});

@@ -78,6 +78,7 @@ async function main() {
   let createdAssetId: bigint | null = null;
   const createdTicketIds: number[] = [];
   const createdCategorySlugs: string[] = [];
+  const duplicateTestAssetSlugs: string[] = [];
   const tempDirs: string[] = [];
   const tempKeysToDelete: string[] = [];
   const goKeysToDelete: string[] = [];
@@ -621,6 +622,37 @@ async function main() {
     assertEqual((await catApi(`/api/admin/categories/${catBId}/`, "DELETE")).status, 200, "验证分类B 测试结束后正常删除 (200)");
     // createdCategorySlugs 保持不清空，finally 中再幂等 deleteMany 一次兜底防中途异常残留
 
+    // ⑥-d 上传重复 slug 与参数预检：不得再出现空响应体 500（「500: HTTP 500」根因回归测试）
+    const dupSlug = `verify-dup-${Date.now().toString(36)}`;
+    const badCatSlug = `${dupSlug}-nocat`;
+    duplicateTestAssetSlugs.push(dupSlug, badCatSlug);
+    const draftPayload = {
+      slug: dupSlug, title: "上传冲突测试模型", kind: "3d", category_slugs: [],
+      tags: ["test"], source_statement: "verify:p0 自产测试", license_statement: "CC0-1.0",
+    };
+    const postJson = (body: unknown) => fetchRaw("/api/admin/assets/", { method: "POST", headers: adminHeaders(), body: JSON.stringify(body) });
+    const createDraftRes = await postJson(draftPayload);
+    assertEqual(createDraftRes.status, 201, "首次新建草稿资源成功 (201)");
+    const createDraftJson = (await createDraftRes.json()) as { asset_id?: number };
+    assert(Number(createDraftJson.asset_id) > 0, "新建草稿返回有效 asset_id");
+
+    const exactSlugList = await (await fetchRaw(`/api/admin/assets/?slug=${dupSlug}&limit=5`, { headers: adminHeaders(false) })).json() as { items?: Array<{ slug: string }> };
+    assertEqual(exactSlugList.items?.length, 1, "GET /api/admin/assets/?slug= 支持精确匹配单条资源");
+    assertEqual(exactSlugList.items?.[0]?.slug, dupSlug, "精确查询返回的正是目标 slug");
+
+    const secondCreate = await postJson(draftPayload);
+    const secondCreateJson = (await secondCreate.json()) as {
+      error?: { code?: string; message?: string; details?: { existing_asset?: { asset_id?: number; slug?: string; status?: string } } };
+    };
+    assertEqual(secondCreate.status, 409, "重复 slug 新建返回 409 冲突而不是未捕获 500");
+    assertEqual(secondCreateJson.error?.code, "SLUG_CONFLICT", "重复 slug 返回明确错误码 SLUG_CONFLICT");
+    assertEqual(Number(secondCreateJson.error?.details?.existing_asset?.asset_id), Number(createDraftJson.asset_id), "SLUG_CONFLICT 响应体 details.existing_asset 携带已存在资源 ID 供前端一键换包");
+    assert((secondCreateJson.error?.message ?? "").includes("不能重复新建"), "SLUG_CONFLICT 中文消息直接说明冲突原因与处理方式");
+
+    const missingCatCreate = await postJson({ ...draftPayload, slug: badCatSlug, category_slugs: ["not-exist-cat-xyz"] });
+    assertEqual(missingCatCreate.status, 400, "category_slugs 含不存在分类时预检返回 400 而非静默忽略");
+    assertEqual(await prisma.asset.count({ where: { slug: badCatSlug } }), 0, "分类预检失败在写库前拦截，不产生孤儿草稿记录");
+
     await redis.set("go:channel:verify-ok", JSON.stringify({ target_url_template: "https://example.com/product?aff={tag}", partner_tag: "uisum-ref" }));
     goKeysToDelete.push("go:channel:verify-ok");
     const goOk = await fetchRaw("/go/verify-ok/");
@@ -913,6 +945,9 @@ async function main() {
         await prisma.category.deleteMany({ where: { slug: s } }).catch(() => undefined);
       }
       console.log(`[清理] 已清理 ${createdCategorySlugs.length} 个验证用临时分类`);
+    }
+    if (duplicateTestAssetSlugs.length > 0) {
+      await prisma.asset.deleteMany({ where: { slug: { in: duplicateTestAssetSlugs } } }).catch(() => undefined);
     }
     if (createdAssetId !== null) {
       try {

@@ -1,10 +1,10 @@
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { getAdminDashboardStats } from "@/lib/admin-stats";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
+export const GET = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
 
@@ -15,4 +15,5 @@ export async function GET(request: Request) {
     console.error("[admin/stats] 统计查询失败", error);
     return apiError(request, 500, "STATS_FAILED", "统计数据加载失败");
   }
-}
+
+});

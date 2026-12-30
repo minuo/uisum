@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { AdminDashboardStats } from "@/lib/admin-stats";
+import { adminHttpErrorMessage, readAdminJson } from "@/lib/admin-client-error";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
@@ -68,8 +69,8 @@ export function StatsPanel() {
     setError(null);
     try {
       const res = await fetch("/api/admin/stats/", { credentials: "same-origin", cache: "no-store" });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      const body = await readAdminJson(res);
+      if (!res.ok) throw new Error(adminHttpErrorMessage(res, body));
       setData(body as AdminDashboardStats);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

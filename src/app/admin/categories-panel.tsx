@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { adminHttpErrorMessage, readAdminJson } from "@/lib/admin-client-error";
 
 export type AdminCategory = {
   id: number;
@@ -26,17 +27,11 @@ type Props = {
 };
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
-  const text = await res.text();
-  try {
-    return JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return { error: { message: text || `HTTP ${res.status}` } };
-  }
+  return readAdminJson(res);
 }
 
 function errorMessage(res: Response, data: Record<string, unknown>): string {
-  const err = (data as { error?: { code?: string; message?: string } }).error;
-  return err ? `${err.code ?? res.status}: ${err.message ?? "请求失败"}` : `HTTP ${res.status}`;
+  return adminHttpErrorMessage(res, data);
 }
 
 async function mutateCategory(url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown): Promise<Record<string, unknown>> {

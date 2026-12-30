@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { OUTBOX_EVENT } from "@/lib/outbox";
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { commitAssetEvent } from "@/lib/outbox";
 
@@ -12,7 +12,7 @@ const schema = z.object({
   reason: z.string().max(500).optional(),
 });
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export const POST = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -62,4 +62,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   await prisma.assetReview.create({ data: { assetId, decision: "publish", reviewer: "admin" } });
 
   return apiOk(request, { asset_id: toJsonId(assetId), status: "published", ...event });
-}
+
+});

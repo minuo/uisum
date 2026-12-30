@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { commitAssetEvent, OUTBOX_EVENT } from "@/lib/outbox";
 
@@ -14,7 +14,7 @@ const patchSchema = z
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "至少提供一个修改字段" });
 
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+export const GET = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -75,10 +75,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       created_at: e.createdAt,
     })),
   });
-}
+
+});
 
 // 修改资源基础信息：已上架资源改标题/摘要/标签时同事务写 ASSET_UPDATED outbox（version+1）。
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+export const PATCH = withApiErrorBoundary(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
   const { id: rawId } = await context.params;
@@ -129,4 +130,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     data: { title: nextTitle, summary: nextSummary, tags: nextTags, meta },
   });
   return apiOk(request, { asset_id: toJsonId(assetId), status: asset.status, version: Number(asset.version), queued: false });
-}
+
+});

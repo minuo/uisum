@@ -1,10 +1,10 @@
 import { authorizeAdmin } from "@/lib/admin-auth";
-import { apiError, apiOk } from "@/lib/http";
+import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
+export const GET = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
 
@@ -46,4 +46,5 @@ export async function GET(request: Request) {
     })),
     counts: { pending, actioned, rejected, total: pending + actioned + rejected },
   });
-}
+
+});

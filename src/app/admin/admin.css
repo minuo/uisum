@@ -66,6 +66,13 @@
 /* 消息提示 */
 .adm-msg-wrap { position: sticky; top: 66px; z-index: 25; margin-bottom: 14px; }
 .adm-msg { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; box-shadow: 0 4px 12px rgba(15,23,42,.08); }
+.adm-msg-body { flex: 1; min-width: 0; }
+.adm-msg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.adm-msg-err .adm-btn-primary { background: #00ae42; border-color: #00ae42; color: #fff; }
+.adm-dup-box { margin-top: 12px; padding: 12px 14px; border: 1px solid #f59e0b; border-left: 4px solid #d97706; background: #fffbeb; border-radius: 8px; }
+.adm-dup-title { font-weight: 700; color: #92400e; font-size: 13px; }
+.adm-dup-desc { margin-top: 4px; font-size: 12.5px; line-height: 1.65; color: #78350f; word-break: break-word; }
+.adm-dup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .adm-msg-close { border: 0; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; color: inherit; opacity: .65; }
 .adm-msg-close:hover { opacity: 1; }
 .adm-msg-ok { background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46; }
