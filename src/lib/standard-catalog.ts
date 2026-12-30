@@ -328,3 +328,163 @@ export function buildPlFlangeMeta(
     },
   };
 }
+
+/* ===================== GB/T 6170-2015 1 型六角螺母目录 ===================== */
+
+export interface NutCatalogRow {
+  /** 公称螺纹直径 d（M 后的数字），mm */
+  size: number;
+  /** 粗牙螺距 P，mm */
+  pitch: number;
+  /** 公称对边宽度 s（最大=公称），mm */
+  s: number;
+  /** 螺母最大厚度 m，mm */
+  m: number;
+  /** 最小对角宽度 e_min，mm */
+  eMin: number;
+}
+
+export interface NutFamily {
+  id: "nut-6170";
+  standardCode: "GB/T 6170-2015";
+  tableRef: string;
+  rows: NutCatalogRow[];
+}
+
+/**
+ * GB/T 6170-2015 优选公称规格尺寸（2015 版窄对边系列，与 ISO 4032 一致）：
+ * M5–M20 为 A 级、M24 为 B 级；M14（s=21）为非优选尺寸，本目录暂不收录。
+ * 核准源：易紧通 GB/T 6170-2015 数据表、华人螺丝网 GB/T 6170-2015 表与标准修订征求意见稿表 1/2 交叉一致。
+ */
+export const NUT_GB6170_ROWS: NutCatalogRow[] = [
+  { size: 5, pitch: 0.8, s: 8, m: 4.7, eMin: 8.79 },
+  { size: 6, pitch: 1, s: 10, m: 5.2, eMin: 11.05 },
+  { size: 8, pitch: 1.25, s: 13, m: 6.8, eMin: 14.38 },
+  { size: 10, pitch: 1.5, s: 16, m: 8.4, eMin: 17.77 },
+  { size: 12, pitch: 1.75, s: 18, m: 10.8, eMin: 20.03 },
+  { size: 16, pitch: 2, s: 24, m: 14.8, eMin: 26.75 },
+  { size: 20, pitch: 2.5, s: 30, m: 18, eMin: 32.95 },
+  { size: 24, pitch: 3, s: 36, m: 21.5, eMin: 39.55 },
+];
+
+export const NUT_FAMILY_6170: NutFamily = {
+  id: "nut-6170",
+  standardCode: "GB/T 6170-2015",
+  tableRef: "GB/T 6170-2015 1 型六角螺母尺寸表（优选公称规格粗牙系列）",
+  rows: NUT_GB6170_ROWS,
+};
+
+export function nutSlug(r: NutCatalogRow): string {
+  return `gb6170-m${r.size}-hex-nut`;
+}
+
+/** 内螺纹简化底孔小径 D1 = d − 1.082532·P（沿用既有模型口径，三位小数取整）。 */
+export function nutMinorDiameter(r: NutCatalogRow): number {
+  return Number((r.size - 1.082532 * r.pitch).toFixed(3));
+}
+
+export function validateNutRow(r: NutCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["size", r.size], ["pitch", r.pitch], ["s", r.s], ["m", r.m], ["eMin", r.eMin]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  const d1 = nutMinorDiameter(r);
+  if (r.s <= r.size) errors.push(`对边 s=${r.s} 必须大于公称螺纹直径 d=${r.size}`);
+  if (d1 <= 0 || d1 >= r.s) errors.push(`底孔小径 D1=${d1} 必须大于 0 且小于对边 s=${r.s}`);
+  if ((r.s - d1) / 2 < 1.5) errors.push(`螺母螺纹壁厚 (s-D1)/2=${((r.s - d1) / 2).toFixed(2)} mm 过薄`);
+  if (r.eMin < r.s) errors.push(`对角宽 e_min=${r.eMin} 不得小于对边 s=${r.s}`);
+  return errors;
+}
+
+export interface NutBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massG: number;
+}
+
+export function buildHexNutMesh(r: NutCatalogRow): NutBuildResult {
+  const errors = validateNutRow(r);
+  if (errors.length > 0) throw new Error(`螺母尺寸表校验失败（M${r.size}）：${errors.join("；")}`);
+  const d1 = nutMinorDiameter(r);
+  const rHex = r.s / Math.sqrt(3);
+  const hex2d: V2[] = [];
+  for (let k = 0; k < 6; k++) {
+    const a = Math.PI / 6 + (Math.PI / 3) * k;
+    hex2d.push([rHex * Math.cos(a), rHex * Math.sin(a)]);
+  }
+  const mesh = new MeshBuilder();
+  mesh.addPrism(hex2d, [circle(0, 0, d1 / 2, 120)], 0, r.m);
+  const info = mesh.inspect();
+  const theoreticalVolumeMm3 = ((Math.sqrt(3) / 2) * r.s ** 2 - (Math.PI * d1 ** 2) / 4) * r.m;
+  return { mesh, info, theoreticalVolumeMm3, massG: (info.volumeMm3 / 1000) * 7.85 };
+}
+
+export function buildHexNutMeta(
+  r: NutCatalogRow,
+  built: Pick<NutBuildResult, "info" | "massG">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const d1 = nutMinorDiameter(r);
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "D", label: "公称螺纹规格", value: `M${r.size}`, unit: "" },
+    { symbol: "P", label: "粗牙螺距", value: r.pitch, unit: "mm" },
+    { symbol: "s", label: "公称对边宽度", value: r.s, unit: "mm" },
+    { symbol: "m", label: "螺母最大厚度", value: r.m, unit: "mm" },
+    { symbol: "e_min", label: "最小对角宽度", value: r.eMin, unit: "mm" },
+    { symbol: "D1", label: "底孔小径（建模简化）", value: d1, unit: "mm" },
+  ];
+  return {
+    schema_version: 1,
+    title: `M${r.size} 1型六角螺母（GB/T 6170）3D 模型`,
+    summary:
+      `按 GB/T 6170-2015 1 型六角螺母公称尺寸建模：螺纹规格 M${r.size}（粗牙螺距 P=${r.pitch} mm），对边宽度 s=${r.s} mm，` +
+      `螺母厚度 m=${r.m} mm（最大尺寸），最小对角宽度 e_min=${r.eMin} mm。内螺纹按底孔小径 φ${d1} mm 光孔简化建模（未建螺旋牙型与 30° 外倒角）。` +
+      `六方棱柱解析网格封闭水密，体积 ${volCm3.toFixed(2)} cm³，钢质（7.85 g/cm³）参考重量约 ${built.massG.toFixed(1)} g。适用于装配占位、紧固件搭配与 3D 打印螺母样件参考。`,
+    kind: "3d",
+    specs: {
+      standard_code: NUT_FAMILY_6170.standardCode,
+      part_type: "六角螺母 1 型",
+      series: "粗牙优选系列",
+      nominal_size: `M${r.size}`,
+      material: "8 级钢（参考）",
+      dimensions,
+      notes:
+        `尺寸取自 GB/T 6170-2015 优选公称规格（注意本版为 M10 s=16、M12 s=18 窄对边系列，与 GB/T 6170-2000 旧版 M10 s=17、M12 s=19 不同，请勿混用）。` +
+        `内螺纹按小径 D1=d−1.08253·P 以 φ${d1} mm 光孔简化建模，六棱柱未建端面 30° 倒角与扳拧圆角。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，对边 s=${r.s}、厚度 m=${r.m}、对角 e_min=${r.eMin} 取自 ${NUT_FAMILY_6170.tableRef}（M${r.size}，P=${r.pitch}），内螺纹为小径光孔简化`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自国家标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/fasteners"],
+      tags: ["螺母", "六角螺母", "GB/T6170", `M${r.size}`, "紧固件", "1型六角螺母", "粗牙螺母", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}

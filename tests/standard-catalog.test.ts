@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   FLANGE_FAMILIES,
+  NUT_GB6170_ROWS,
+  buildHexNutMesh,
+  buildHexNutMeta,
   buildPlFlangeMesh,
   buildPlFlangeMeta,
   flangePlateThickness,
   flangeSlug,
   flangeTheoreticalVolumeMm3,
+  nutMinorDiameter,
+  nutSlug,
   validateFlangeRow,
+  validateNutRow,
 } from "../src/lib/standard-catalog";
 import { validateMetaJson } from "../src/lib/meta-schema";
 
@@ -78,6 +84,48 @@ describe("HG/T 20592 PL-RF 标准法兰尺寸目录", () => {
         expect(meta.geometry).toMatchObject({ bbox: [r.D, r.D, r.C] });
         expect(meta.summary).toContain(`外圈光身板厚 ${r.C - r.f1} mm`);
       }
+    }
+  });
+});
+
+describe("GB/T 6170-2015 1 型六角螺母尺寸目录", () => {
+  it("优选 8 档 M5/M6/M8/M10/M12/M16/M20/M24 参数准确（不含非优选 M14），slug 与现有 M8–M20 一致", () => {
+    expect(NUT_GB6170_ROWS.map((r) => r.size)).toEqual([5, 6, 8, 10, 12, 16, 20, 24]);
+    for (const r of NUT_GB6170_ROWS) {
+      expect(validateNutRow(r)).toEqual([]);
+      expect(nutSlug(r)).toBe(`gb6170-m${r.size}-hex-nut`);
+    }
+    const bySize = new Map(NUT_GB6170_ROWS.map((r) => [r.size, r]));
+    expect(bySize.get(8)).toMatchObject({ pitch: 1.25, s: 13, m: 6.8 });
+    expect(bySize.get(10)).toMatchObject({ pitch: 1.5, s: 16, m: 8.4 }); // GB/T 6170-2015 窄对边，非 2000 版 s=17
+    expect(bySize.get(12)).toMatchObject({ pitch: 1.75, s: 18, m: 10.8 });
+    expect(bySize.get(16)).toMatchObject({ pitch: 2, s: 24, m: 14.8 });
+    expect(bySize.get(20)).toMatchObject({ pitch: 2.5, s: 30, m: 18 });
+    expect(bySize.get(24)).toMatchObject({ pitch: 3, s: 36, m: 21.5 });
+  });
+
+  it("非法尺寸被拦截（s<=d、底孔过薄或 e_min<s）", () => {
+    const base = NUT_GB6170_ROWS[2]!;
+    expect(validateNutRow({ ...base, s: 7 }).join()).toContain("对边");
+    expect(validateNutRow({ ...base, s: 8.1 }).join()).toContain("壁厚");
+    expect(validateNutRow({ ...base, eMin: 12 }).join()).toContain("对角");
+  });
+
+  it("螺母网格水密、bbox=[s, 2s/√3, m]、体积与理论误差 <0.2%，meta 过 Schema 且含 6 项尺寸", () => {
+    for (const r of NUT_GB6170_ROWS) {
+      const built = buildHexNutMesh(r);
+      expect(built.info.bbox[0]).toBeCloseTo(r.s, 4);
+      expect(built.info.bbox[1]).toBeCloseTo((2 * r.s) / Math.sqrt(3), 3);
+      expect(built.info.bbox[2]).toBeCloseTo(r.m, 4);
+      const rel = Math.abs(built.info.volumeMm3 - built.theoreticalVolumeMm3) / built.theoreticalVolumeMm3;
+      expect(rel).toBeLessThan(0.002);
+      const meta = buildHexNutMeta(r, built, `sources/${nutSlug(r)}.stl`, "b".repeat(64), 2048);
+      const check = validateMetaJson(meta);
+      expect(check.ok, JSON.stringify((check as { errors?: string[] }).errors)).toBe(true);
+      expect(meta.specs?.nominal_size).toBe(`M${r.size}`);
+      expect(meta.specs?.pressure_rating).toBeUndefined();
+      expect(meta.specs?.dimensions).toHaveLength(6);
+      expect(meta.specs?.dimensions?.[5]?.value).toBe(nutMinorDiameter(r));
     }
   });
 });

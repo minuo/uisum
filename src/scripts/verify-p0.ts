@@ -20,7 +20,7 @@ import { redis } from "../lib/rate-limit";
 import { commitAssetEvent, OUTBOX_EVENT } from "../lib/outbox";
 import { handleSyncCache, compensatePendingOutbox } from "../worker/sync-cache-job";
 import { getP0Queue, JOBS } from "../worker/queues";
-import { FLANGE_FAMILIES, flangeSlug } from "../lib/standard-catalog";
+import { FLANGE_FAMILIES, NUT_GB6170_ROWS, flangeSlug, nutSlug } from "../lib/standard-catalog";
 
 const BASE = (process.env.VERIFY_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const PUBLIC_BASE = env.PUBLIC_BASE_URL.replace(/\/$/, "");
@@ -429,6 +429,22 @@ async function main() {
     assert(pn300Search.items.some((i) => i.slug === "dn300-pn10-flange") && !pn300Search.items.some((i) => i.slug === "dn300-pn16-flange"), "多词乱序「法兰 PN10 DN300」命中 PN10 DN300 法兰且不混入 PN16 同径法兰");
     const pn25Search = await apiSearch("DN100 PN25 法兰");
     assert(pn25Search.items.some((i) => i.slug === "dn100-pn25-flange") && !pn25Search.items.some((i) => i.slug.startsWith("dn100-pn16") || i.slug.startsWith("dn100-pn10-")), "多词「DN100 PN25 法兰」精确命中 PN25 DN100 法兰而不混入 PN10/PN16");
+
+    // R2-B：GB/T 6170-2015 优选 8 档螺母目录成果（新建 M5/M6/M24 + 重建补全 specs 的 M8–M20）
+    const nutSlugs = NUT_GB6170_ROWS.map((r) => nutSlug(r));
+    const nutsDb = await prisma.asset.findMany({ where: { slug: { in: nutSlugs }, status: "published" }, select: { slug: true, meta: true } });
+    const nutBad: string[] = [];
+    const nutBySlug = new Map(nutsDb.map((r) => [r.slug, r.meta as { geometry?: { bbox?: number[] }; specs?: { nominal_size?: string; standard_code?: string } }]));
+    for (const r of NUT_GB6170_ROWS) {
+      const s = nutSlug(r);
+      const m = nutBySlug.get(s);
+      if (!m || m.geometry?.bbox?.[0] !== r.s || m.geometry?.bbox?.[2] !== r.m || m.specs?.nominal_size !== `M${r.size}` || m.specs?.standard_code !== "GB/T 6170-2015") {
+        nutBad.push(`${s}:${JSON.stringify(m?.geometry?.bbox)}`);
+      }
+    }
+    assertEqual(nutBad.length, 0, `GB/T 6170 优选 8 档螺母全部 published，bbox 对边/厚度准确且带 GB/T 6170-2015 specs${nutBad.length ? "（" + nutBad.join(";") + "）" : ""}`);
+    const nutM24Search = await apiSearch("M24 螺母");
+    assert(nutM24Search.items.some((i) => i.slug === "gb6170-m24-hex-nut") && !nutM24Search.items.some((i) => i.slug === "gb6170-m8-hex-nut"), "多词「M24 螺母」命中 M24 螺母而不混入其他规格螺母");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -867,9 +883,10 @@ async function main() {
     })).json() as { ticket_id: number };
     assertEqual(honey.ticket_id, 0, "蜜罐字段被填写时静默丢弃（返回 ticket_id=0 不入库）");
 
-    const submitT = await (await fetchRaw("/api/takedown/", {
+    const submitIp = `198.51.100.${Math.floor(Math.random() * 254) + 1}`;
+    const submitRes = await fetchRaw("/api/takedown/", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.52" },
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": submitIp },
       body: JSON.stringify({
         target_url: `${PUBLIC_BASE}/assets/${slug}/`,
         complainant_name: "验证权利人",
@@ -877,21 +894,25 @@ async function main() {
         reason_code: "copyright",
         description: `这是 verify:p0 ${runToken} 提交的自动验证投诉，测试下架闭环后将自动清理。`,
       }),
-    })).json() as { received: boolean; ticket_id: number };
-    assert(submitT.received && submitT.ticket_id > 0, `正式投诉提交成功并获得工单号 #${submitT.ticket_id}`);
-    createdTicketIds.push(submitT.ticket_id);
+    });
+    const submitText = await submitRes.text();
+    let submitT: { received?: boolean; ticket_id?: number } = {};
+    try { submitT = JSON.parse(submitText) as { received?: boolean; ticket_id?: number }; } catch { /* 保留原始文本诊断 */ }
+    assert(submitRes.status === 200 && submitT.received && (submitT.ticket_id ?? 0) > 0, `正式投诉提交成功并获得工单号 #${submitT.ticket_id ?? "无"}（HTTP ${submitRes.status}: ${submitText.slice(0, 120)}）`);
+    const ticketId = Number(submitT.ticket_id ?? 0);
+    createdTicketIds.push(ticketId);
 
-    const ticketRow = await prisma.takedownRequest.findUnique({ where: { id: BigInt(submitT.ticket_id) } });
+    const ticketRow = await prisma.takedownRequest.findUnique({ where: { id: BigInt(ticketId) } });
     assert(ticketRow?.assetId === createdAssetId && ticketRow.status === "pending", "工单已关联目标资源 assetId 且初始状态为 pending");
 
     const adminTickets = await (await fetchRaw("/api/admin/takedowns/?status=pending", { headers: adminHeaders() })).json() as { items: Array<{ id: number }>; counts: { pending: number } };
-    assert(adminTickets.items.some((t) => t.id === submitT.ticket_id) && adminTickets.counts.pending >= 1, "后台工单列表包含新提交投诉并统计 pending 数");
+    assert(adminTickets.items.some((t) => t.id === ticketId) && adminTickets.counts.pending >= 1, "后台工单列表包含新提交投诉并统计 pending 数");
 
-    const actRes = await adminPost(`/api/admin/takedowns/${submitT.ticket_id}/`, { action: "takedown", note: "verify:p0 测试下架结案" });
+    const actRes = await adminPost(`/api/admin/takedowns/${ticketId}/`, { action: "takedown", note: "verify:p0 测试下架结案" });
     assert(actRes.status === "actioned" && actRes.unpublished === true, "后台执行「下架并结案」返回 HTTP 200 且动作生效");
     const afterTakedown = await prisma.asset.findUnique({ where: { id: createdAssetId! } });
     assertEqual(afterTakedown?.status, "unpublished", "结案后关联资源立即变为 unpublished");
-    const ticketAfter = await prisma.takedownRequest.findUnique({ where: { id: BigInt(submitT.ticket_id) } });
+    const ticketAfter = await prisma.takedownRequest.findUnique({ where: { id: BigInt(ticketId) } });
     assert(ticketAfter?.status === "actioned" && ticketAfter.resolvedAt !== null, "工单状态变为 actioned 并记录结案时间");
     assertEqual((await fetchRaw(`/api/assets/${createdAssetId}/download/`, { headers: { Cookie: SUBJECT_COOKIE } })).status, 409, "投诉下架后下载闸门立即拒绝（409）");
 
@@ -1058,6 +1079,8 @@ async function main() {
     const pn25Dn100Html = (await (await fetchRaw("/assets/dn100-pn25-flange/")).text()).replace(/<!-- -->/g, "");
     const pn16Dn100Html = (await (await fetchRaw("/assets/dn100-pn16-flange/")).text()).replace(/<!-- -->/g, "");
     assert(pn25Dn100Html.includes('data-testid="engineering-specs"') && pn25Dn100Html.includes("162 mm") && pn25Dn100Html.includes("235 mm") && pn16Dn100Html.includes("158 mm"), "DN100 PN25（D=235, d=162）与 PN16（D=220, d=158）规格尺寸准确区分");
+    const nutM6Html = (await (await fetchRaw("/assets/gb6170-m6-hex-nut/")).text()).replace(/<!-- -->/g, "");
+    assert(nutM6Html.includes('data-testid="engineering-specs"') && nutM6Html.includes("GB/T 6170-2015") && nutM6Html.includes("11.05 mm") && nutM6Html.includes("5.2 mm"), "目录新建 M6 螺母详情页展示工程规格、对边 e_min=11.05 mm 与厚度 5.2 mm");
     const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
     assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();
