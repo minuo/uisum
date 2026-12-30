@@ -1,0 +1,120 @@
+# UISUM 全栈 Docker 部署编排（独立项目名 uisum-docker，与本地开发 4 服务并存互不干扰）
+# 用法：docker compose -f compose.app.yaml up -d --build
+# 端口约定（仅绑定本机回环，避开本地 PGlite 5432 / Redis 6379 / Web 3000）：
+# - 前台与管理后台 Web：http://localhost:3100
+# - PostgreSQL（供宿主脚本/排障直连）：127.0.0.1:55432（用户 uisum / 密码 uisum_docker_pw / 库 uisum）
+# - Redis（供宿主验证脚本直连）：127.0.0.1:56379
+# 存储隔离：Docker 栈使用独立 bind mount ./.data/docker-storage，与本地开发 ./.data/storage 完全分离。
+
+name: uisum-docker
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uisum
+      POSTGRES_PASSWORD: uisum_docker_pw
+      POSTGRES_DB: uisum
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      # 首次空卷初始化自动执行（psql 原生支持事务与函数体）；后续重启不会重复执行
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed-categories.sql:/docker-entrypoint-initdb.d/02-seed-categories.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uisum -d uisum"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      DATABASE_URL: postgresql://uisum:uisum_docker_pw@postgres:5432/uisum?schema=public
+      REDIS_URL: redis://redis:6379
+      PUBLIC_BASE_URL: http://localhost:3100
+      CDN_BASE_URL: ""
+      CDN_PURGE_ENDPOINT: ""
+      CDN_PURGE_TOKEN: ""
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /data/storage
+      SIGNING_SECRET: replace-with-32-byte-random-secret
+      IP_HASH_SALT: replace-with-another-random-secret
+      ADMIN_API_TOKEN: replace-with-admin-token
+      ADMIN_CSRF_TOKEN: replace-with-csrf-token
+      # 允许回环及常见 Docker bridge 网关 IP（clientIp 仅支持精确 IP 列表）
+      ADMIN_IP_ALLOWLIST: 127.0.0.1,::1,172.17.0.1,172.18.0.1,172.19.0.1,172.20.0.1,172.21.0.1,192.168.65.1
+      MAX_BUNDLE_BYTES: 52428800
+      AFFILIATE_CHANNELS: demo-hardware:五金紧固件商城:配套螺栓螺母与密封件（演示渠道）
+    volumes:
+      - ./.data/docker-storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://uisum:uisum_docker_pw@postgres:5432/uisum?schema=public
+      REDIS_URL: redis://redis:6379
+      PUBLIC_BASE_URL: http://localhost:3100
+      CDN_BASE_URL: ""
+      CDN_PURGE_ENDPOINT: ""
+      CDN_PURGE_TOKEN: ""
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /data/storage
+      SIGNING_SECRET: replace-with-32-byte-random-secret
+      IP_HASH_SALT: replace-with-another-random-secret
+      ADMIN_API_TOKEN: replace-with-admin-token
+      ADMIN_CSRF_TOKEN: replace-with-csrf-token
+      ADMIN_IP_ALLOWLIST: 127.0.0.1,::1,172.17.0.1,172.18.0.1,172.19.0.1,172.20.0.1,172.21.0.1,192.168.65.1
+      MAX_BUNDLE_BYTES: 52428800
+      AFFILIATE_CHANNELS: demo-hardware:五金紧固件商城:配套螺栓螺母与密封件（演示渠道）
+    volumes:
+      - ./.data/docker-storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  redis_data:

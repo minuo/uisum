@@ -1,0 +1,14 @@
+node_modules
+.next
+.data
+.git
+.gitignore
+.workbuddy
+.env
+.env.local
+*.tsbuildinfo
+Dockerfile
+.dockerignore
+compose*.yaml
+UISUM-开发文档.md
+tests

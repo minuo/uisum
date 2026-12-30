@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.21（2026-12-31）
+- 版本：v1.22（2026-12-31）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -129,6 +129,69 @@ rm -rf .next && pnpm build  # 本机 WorkBuddy 沙箱构建：新版安全删除
 - 忽略项：`node_modules/`、`.next/`、`.next-*/`、`.data/`、`.env.local`、`.workbuddy/` 等不入仓。
 
 ---
+
+### 3.5 Docker 全栈部署（compose.app.yaml，v1.22 落地）
+
+本机 Docker（colima 运行时，Docker 29.5.2 / Compose v2.40.3）已完整部署并验证通过，且与本地 PGlite 开发栈 **并存互不干扰**。
+
+**文件组成**：
+- `Dockerfile`（多阶段，基础镜像 `node:22-bookworm-slim` + `openssl`）：
+  - `deps`：`pnpm install --frozen-lockfile`（含 `tsx` 供 Worker 使用，镜像内 npm 拉包走 `registry.npmmirror.com` 加速）；
+  - `builder`：`prisma generate` + `pnpm build`（内置构建期占位 `DATABASE_URL`/`REDIS_URL`/`PUBLIC_BASE_URL`，因 `next build` 收集 `/robots.txt` 数据会触发模块顶层 `env.ts` Zod 必填校验；占位值不写入运行镜像）；
+  - `runner`（`web` 目标）：基于 `output: "standalone"` 直接跑 `node server.js`（Prisma 查询引擎 `libquery_engine-debian-openssl-3.0.x.so.node` 已被 Next nft 自动打包），显式拷贝 `config/`（`meta-schema.ts` 运行时按 `process.cwd()/config/meta.schema.json` 读取）与 `.next/static`；
+  - `worker`：保留完整依赖跑 `./node_modules/.bin/tsx src/worker/index.ts`（直接 exec 接收 SIGTERM 优雅停机）。
+- `compose.app.yaml`：项目名 `uisum-docker`，编排 `postgres:16-alpine` + `redis:7-alpine` + `web` + `worker`（原 `compose.yaml` 仅为 5432/6379 开发依赖栈，保持不变）。
+- `.dockerignore`：排除 `node_modules`、`.next`、`.data`、`.env.local`、`.git` 等，避免宿主路径/环境文件混入构建上下文。
+
+**端口与数据隔离（全部只绑 `127.0.0.1`）**：
+
+| 组件 | Docker 容器内地址 | 宿主映射端口 | 本地原 4 服务端口（不变） |
+|---|---|---|---|
+| Web（前台 + `/admin/`） | `web:3000` | `http://localhost:3100` | 3000 |
+| PostgreSQL 16 | `postgres:5432` | `127.0.0.1:55432`（用户/库 `uisum`，密码 `uisum_docker_pw`） | 5432（PGlite） |
+| Redis 7 | `redis:6379` | `127.0.0.1:56379` | 6379 |
+
+- **环境变量零污染**：所有 Docker 环境变量直接写在 `compose.app.yaml` 的 `environment:` 中，**绝不新建根目录 `.env`**（`src/lib/env.ts` 会读取根 `.env` 导致本地脚本串连 Docker 库）。开发 Token 沿用 `replace-with-admin-token` / `replace-with-csrf-token`；`PUBLIC_BASE_URL=http://localhost:3100`（签名下载 URL 与 canonical 一致）。
+- **存储隔离**：Web 与 Worker 共享挂载宿主 `./.data/docker-storage` → 容器 `/data/storage`（`STORAGE_LOCAL_DIR=/data/storage`），与本地开发的 `./.data/storage` 完全分离。
+- **DDL 自动初始化**：`postgres` 服务将 `db/schema.sql` 与 `db/seed-categories.sql` 挂到 `/docker-entrypoint-initdb.d/`（仅全新空卷首次启动时由官方入口 `psql -v ON_ERROR_STOP=1` 执行）。`db/schema.sql` 为 `CREATE TABLE` 无 `IF NOT EXISTS`，禁止对已有数据的卷重跑；持久化数据在命名卷 `uisum-docker_pg_data`、`uisum-docker_redis_data`。
+
+**常用运维命令**：
+```bash
+docker compose -f compose.app.yaml up -d --build   # 构建并启动/更新全栈
+docker compose -f compose.app.yaml ps              # 查看四容器状态（postgres/redis/web 均 healthy）
+docker compose -f compose.app.yaml logs -f worker  # 跟踪 Worker 日志
+docker compose -f compose.app.yaml down            # 停止并移除容器（保留 pg/redis 命名卷与存储目录）
+# 彻底清空 Docker 数据库重来（危险，仅针对 Docker 栈，不影响本地 .data/pgdata）：
+# docker compose -f compose.app.yaml down -v && rm -rf .data/docker-storage
+```
+
+**把本地货架完整迁入 Docker（已执行，导入 122 个资源）**：
+```bash
+# 1. 从当前环境（.env.local 指向的本地库）导出全量快照（15 张表，保留原始 ID/slug）
+pnpm exec tsx src/scripts/export-db-snapshot.ts --out /tmp/uisum-db-snapshot.json
+
+# 2. 首次启动 postgres/redis 后，把本地存储对象复制到 Docker 独立存储目录
+mkdir -p .data/docker-storage && cp -R .data/storage/. .data/docker-storage/
+
+# 3. 通过宿主映射端口 55432 导入 Docker PG（幂等：assets 非空则跳过；自动清空 initdb 默认分类种子、按外键顺序分批 createMany、重置全部 11 个自增序列）
+DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
+  pnpm exec tsx src/scripts/import-db-snapshot.ts --file /tmp/uisum-db-snapshot.json
+```
+- 快照工具链：`src/scripts/db-snapshot-tables.ts`（纯常量顺序表，无副作用，**严禁从带顶层执行 `main()` 的脚本模块交叉 import 常量**）；`import-db-snapshot.ts` 基于 Prisma 运行时 `_runtimeDataModel` 字段类型还原 `BigInt`（`$bigint` 标记）与 `DateTime`，空表跳过（Prisma `createMany({ data: [] })` 会触发引擎空响应异常）。
+
+**对 Docker 全栈跑完整 P0 集成验证（已实测 285 项断言全过）**：
+```bash
+env DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
+    REDIS_URL="redis://127.0.0.1:56379" \
+    PUBLIC_BASE_URL="http://localhost:3100" \
+    VERIFY_BASE_URL="http://localhost:3100" \
+    STORAGE_LOCAL_DIR="$PWD/.data/docker-storage" \
+    pnpm verify:p0
+```
+
+**colima 环境排障备忘（本次实测踩坑已修复）**：
+1. 若拉镜像报 `proxyconnect tcp: dial tcp 192.168.5.2:xxxx: connect: connection refused`：colima VM 的 `/etc/docker/daemon.json` 内 `proxies` 残留了过期宿主代理端口，删除 `proxies` 键并 `systemctl restart docker` 即可（本机保留 `registry-mirrors: ["https://docker.m.daocloud.io"]` 直连可用，约 36s 拉完三个基础镜像）。
+2. 若 colima VM 内所有域名请求 0ms 失败：检查 `/etc/resolv.conf` 是否是指向 `../run/systemd/resolve/stub-resolv.conf` 的悬空软链接（colima 精简镜像未装 `systemd-resolved`）。修复：`rm -f /etc/resolv.conf` 后写普通文件 `nameserver 192.168.5.2`（Lima 宿主 DNS 转发器）与 `nameserver 223.5.5.5`。
 
 ## 4. 数据模型与检索
 
@@ -268,6 +331,7 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - **验证 ⑤（安全头 / 合规四页 / 下载幂等并发 / 投诉下架闭环）**：全站带 `X-Content-Type-Options: nosniff`；首页页脚含四个合规页真实链接且无「待上线前补齐」占位文案；`/legal/license/`、`/legal/terms/`、`/legal/takedown/`、`/privacy/` 均 200 + self canonical + index 且收录进 `sitemap-static.xml`（`sitemap.xml` 索引含 `sitemap-static.xml`）；详情页含带预填 `?target=` 的投诉链接与 `data-ad-slot="detail-sidebar"` 广告占位；非法 `Idempotency-Key` 返回 400，**8 个并发（本地 PGlite `maxConnections=50`、Prisma `connection_limit=5`，测试用 `Promise.allSettled` 等全部请求落地再清理）同幂等键请求全部 200、返回同一 `grant_token` 且 DB 仅 1 条凭证**；未鉴权访问后台投诉接口被拒；说明不足 20 字 400；蜜罐命中不入库；正式提单关联 `asset_id` → 后台「下架并结案」使资源立即 `unpublished`、工单 `actioned`、下载闸门 409 → 随机独立测试 IP 连发 6 次投诉验证前 5 次受理、第 6 次 429。
    - **验证 ⑥（前台筛选浏览、相关资源、联盟 Redis 计数与数据看板）**：首页含分类导览与格式胶囊、`/?format=stl` noindex + canonical `/`、无结果关键词空态；分类页 `?format=stl` 与 `?format=dxf` 按 Prisma 真实 count 过滤且 `noindex` + canonical 回基础分类页；父级子分类导航与二级面包屑/同级胶囊齐全；`/formats/stl/` 卡片与格式互切、`?q=DN65` 检索命中；详情「相关资源」不含自身链接且仍无 `3DModel`；临时渠道 `verify-stats` 2 次 `/go/` 跳转后 Redis 总键与当日 hash 精确为 2；`/api/admin/stats/` 未鉴权 401、鉴权后 200 且 14 天序列/下载统计/探针渠道/格式分布完整（脚本结束时连同 `verify-ok` 的临时点击计数一并 `DEL`/`HDEL` 清理，只保留 `demo-hardware`）。
    - **最近实测**：2026-12-31 v1.21（R2-E 分类页规格参数 facet 筛选）本地实跑 **285 项断言全部通过**（干净退出，exit 0）；`pnpm typecheck`、`rm -rf .next && pnpm build` 与 `pnpm test`（**64 个单测**）通过。`verify:p0` 新增 8 项规格筛选断言（法兰 `?pn=PN16` 15 个且交叉计数保留 PN10/PN25 且 noindex、`?pn=PN16&size=DN50` 唯一命中、0 结果第 1 页 200 空态、筛选后超页 404、一级分类 PN25 分页链接保留参数与第 2 页 200、紧固件只显示尺寸行）。Playwright 实测 SPA 点击组合/取消/清除筛选/翻页保留 `pn`、移动端 390px 无横向溢出、0 JS 报错。此前 v1.20 为 277 项断言、60 单测（HG/T 20606 垫片 45 档），v1.19 为 270 项断言、57 单测（R2-C 轴承与弯头）。
+   - **Docker 全栈实测（v1.22）**：基于 colima + Docker Compose（`compose.app.yaml`）独立拉起 `uisum-docker` 四容器（PostgreSQL 16 / Redis 7 / Web standalone / Worker tsx），导入本地快照 122 个已上架资源并重置序列后：① `docker compose ps` 中 postgres/redis/web 均 healthy；② 对上述 Docker 栈执行 `verify:p0` **285 项断言全部通过**（真实驱动容器 Worker 完成临时资源 #221 上传校验/分类拒绝复核/重传/发布/下架/换包与 Outbox 同步，测试结束自动清理，库内恢复 122 个 published，自增序列正确分配 #221 无撞键）；③ 预览图 `/preview/...webp` 200（5,346 B），管理后台 `/api/admin/session/` 登录返回 `{"authenticated":true}` 与 Cookie 管理列表 200（Docker 端口映射下 IP 白名单正常放行）；④ 带主体 Cookie 调 `/api/assets/76/download/` 返回签名 URL 并成功下载 338,760 B OBJ 文件；⑤ Playwright 实测 `http://localhost:3100/` 首页 Hero 122、法兰 `?pn=PN16` 规格筛选 15 个、球阀详情图片全载、管理页加载，**0 JS 错误**；⑥ 本地原 4 服务（3000/5432/6379/Worker）全程未中断。
 
 ---
 
@@ -460,6 +524,8 @@ bundle.zip（解压后的目录结构）
 ---
 
 ## 修订记录
+
+- v1.22（2026-12-31）：**Docker 全栈容器化部署落地（`compose.app.yaml`）**。新增多阶段 `Dockerfile`（`web` 跑 Next standalone `node server.js`、`worker` 跑 `tsx src/worker/index.ts`）、`.dockerignore` 与独立编排 `compose.app.yaml`（项目名 `uisum-docker`）。容器使用官方 `postgres:16-alpine`（initdb 自动执行 `db/schema.sql` + `seed-categories.sql`）与 `redis:7-alpine` 替代本地 PGlite/进程 Redis，对外仅绑回环端口 3100/55432/56379，存储独立 bind mount `.data/docker-storage`，不修改 `.env.local`、不新建根 `.env`、不打断本地原 4 服务。新增 `export-db-snapshot.ts` / `import-db-snapshot.ts` / `db-snapshot-tables.ts` 快照迁移脚本（DMMF 还原 BigInt/DateTime、幂等保护、重置自增序列），把本地 122 个资源完整迁入 Docker PG。修复 colima VM 内失效代理 `daemon.json` 与悬空 `/etc/resolv.conf` 导致的镜像拉取失败。Docker 全栈实测 `verify:p0` 285 项断言全过、签名下载文件流正常、Playwright 0 JS 错（详见 §3.5 与 §6）。开发文档补充 §3.5 运维手册。
 
 - v1.21（2026-12-31）：**R2-E 分类页工程规格参数 facet 筛选（优先级 2 落地）**。① 底层查询：`queryPublicAssets` 新增 `pressureRating` / `nominalSize` 入参，无关键词分支用 Prisma JSONB path 过滤（`path: ["specs","pressure_rating"]`），有关键词分支用参数化原生 SQL `a.meta #>> '{specs,pressure_rating}' = $n`，两种路径均已直连 PGlite 实测一致；参数先经 `src/lib/spec-facets.ts` 的 `PRESSURE_RATING_PATTERN`（`^PN\d{1,3}$`）与 `NOMINAL_SIZE_PATTERN` 白名单清洗，非法/注入串直接忽略。② URL 契约：`categoryBrowseHref` 新增可选 `pressureRating`/`nominalSize` 输出为 `?pn=`、`?size=`（省略空值与第 1 页，向后兼容旧调用零变化），格式胶囊、分页链接与分类内搜索表单全部保留 `pn`/`size`，点击规格胶囊自动回到第 1 页；筛选页沿用既有 `noindex, follow` + canonical 基础分类页规则。③ 交叉 facet 计数与 UI：新建纯函数 `computeSpecFacets`（`src/lib/spec-facets.ts`），按「当前分类（含子树）+ 已选格式」取 published `meta` 集合，压力计数基于已选尺寸子集统计、尺寸计数基于已选压力子集统计（保证**未激活胶囊上的数字精确等于「点击改选它后的结果数」**；已激活胶囊点击语义是取消筛选，故显示 `✓` 而非易误导计数）；候选按数值前缀自然排序（DN10<DN50<DN100、M8<M12），隐藏计数为 0 的未选项，仅当维度可选值 ≥2 或有有效选中值时渲染该行（如螺母分类只显示 `M` 尺寸行、不显示空压力行）。④ 测试与收口：新增 `tests/spec-facets.test.ts` 4 个用例，全量 **64 个单测**通过；`verify:p0` 新增 8 项断言（累计 **285 项全过**，覆盖双规格组合唯一命中、交叉计数其他压力项保留、0 结果第 1 页 200 空态、筛选后第 2 页 404、一级分类 `PN25` 筛选出 30 项时分页链接保留 `pn=PN25` 且第 2 页 200、紧固件页只显示尺寸行等；首轮曾因断言辅助 `assertEqual` 引用比较数组误判，改为字符串比对后通过）；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 均通过；Playwright 实测点击 `PN16`（SPA 无整页刷新且 15 个 PN16 法兰）→ 点 `DN50`（唯一 `dn50-pn16-flange`）→ 再点 `DN50` 取消尺寸保留 `PN16` → 清除筛选恢复 45 → 一级分类 `?pn=PN25` 点第 2 页 URL 保留 `pn=PN25`，移动端 390px 三个规格页均无横向溢出、**0 JS 报错**；数据库已上架仍为 122、Outbox 积压 0、Token 未改、Worker 未改。
 
