@@ -5,10 +5,12 @@
  * 支持品类（--family）：
  * - pl-pn10 / pl-pn16 / pl-pn25：HG/T 20592-2009 PL-RF A 系列法兰（各 DN10–DN300 15 档）
  * - nut-6170（兼容别名 gbt6170-nut）：GB/T 6170-2015 优选 8 档 1 型六角螺母
+ * - bearing-276（兼容别名 gbt276-bearing）：GB/T 276-2013 02 系列深沟球轴承 6201–6210 共 10 档
+ * - elbow-12459（兼容别名 gbt12459-elbow）：GB/T 12459-2017 Ⅰ系列 90° LR 弯头 DN15–DN200 共 12 档
  * - all：以上全部（无 --rebuild 时已上架自动跳过，只补缺）
  *
  * 其他参数：
- *   --dn 15,65     按公称尺寸数字过滤（法兰按 DN，螺母按 M 值）
+ *   --dn 15,65     按公称尺寸数字过滤（法兰/弯头按 DN，螺母按 M 值，轴承按型号数字如 6204）
  *   --rebuild      对已上架同 slug 资源先下架再换包重建（保持原 ID/slug 不变）
  *   --dry-run      仅本地建模、水密/体积/schema 自检，不写库不上传
  *
@@ -26,14 +28,24 @@ import { env } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { MeshBuilder } from "../lib/cad-kit";
 import {
+  BEARING_FAMILY_276,
+  ELBOW_FAMILY_12459,
   FLANGE_FAMILIES,
   NUT_FAMILY_6170,
+  bearingSlug,
+  buildDeepGrooveBearingMesh,
+  buildDeepGrooveBearingMeta,
+  buildElbowMesh,
+  buildElbowMeta,
   buildHexNutMesh,
   buildHexNutMeta,
   buildPlFlangeMesh,
   buildPlFlangeMeta,
+  elbowSlug,
   flangeSlug,
   nutSlug,
+  validateBearingRow,
+  validateElbowRow,
   validateFlangeRow,
   validateNutRow,
 } from "../lib/standard-catalog";
@@ -80,17 +92,46 @@ function allCatalogJobs(): CatalogJob[] {
       },
     });
   }
+  for (const r of BEARING_FAMILY_276.rows) {
+    jobs.push({
+      family: BEARING_FAMILY_276.id,
+      slug: bearingSlug(r),
+      dn: Number(r.code),
+      validate: () => validateBearingRow(r),
+      build: () => {
+        const b = buildDeepGrooveBearingMesh(r);
+        return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildDeepGrooveBearingMeta(r, b, f, sha, bytes) };
+      },
+    });
+  }
+  for (const r of ELBOW_FAMILY_12459.rows) {
+    jobs.push({
+      family: ELBOW_FAMILY_12459.id,
+      slug: elbowSlug(r),
+      dn: r.dn,
+      validate: () => validateElbowRow(r),
+      build: () => {
+        const b = buildElbowMesh(r);
+        return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildElbowMeta(r, b, f, sha, bytes) };
+      },
+    });
+  }
   return jobs;
 }
 
 function parseFamilies(raw: string): Set<string> | null {
   if (raw === "all") return null;
-  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170"]);
+  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459"]);
+  const aliases: Record<string, string> = {
+    "gbt6170-nut": "nut-6170",
+    "gbt276-bearing": "bearing-276",
+    "gbt12459-elbow": "elbow-12459",
+  };
   const out = new Set<string>();
   for (const token of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
-    const alias = token === "gbt6170-nut" ? "nut-6170" : token;
-    const norm = valid.has(alias) ? alias : `pl-${alias}`;
-    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / all`);
+    const mapped = aliases[token] ?? token;
+    const norm = valid.has(mapped) ? mapped : `pl-${mapped}`;
+    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / all`);
     out.add(norm);
   }
   return out.size > 0 ? out : null;

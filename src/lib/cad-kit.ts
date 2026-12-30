@@ -44,6 +44,20 @@ function signedArea2D(pts: V2[]): number {
   return s / 2;
 }
 
+/**
+ * 绕 z 轴回转体解析体积（mm³）：V = π·Σ (z1−z0)·(r0²+r0·r1+r1²)/3（取绝对值，方向不敏感）。
+ * 仅用于截面位于 r>0 且无自交的简单多边形；返回连续圆截面理论值（网格按 seg 多边形化略有离散误差）。
+ */
+export function revolvedRingVolumeMm3(profile: V2[]): number {
+  let sum = 0;
+  for (let i = 0; i < profile.length; i++) {
+    const [r0, z0] = profile[i]!;
+    const [r1, z1] = profile[(i + 1) % profile.length]!;
+    sum += (z1 - z0) * (r0 * r0 + r0 * r1 + r1 * r1);
+  }
+  return Math.abs((Math.PI * sum) / 3);
+}
+
 export class MeshBuilder {
   readonly tris: Tri[] = [];
 
@@ -150,6 +164,44 @@ export class MeshBuilder {
         const ib0 = to3dAt(t1, inner2[i]!), ib1 = to3dAt(t1, inner2[i1]!);
         this.tris.push(orientTriangle(ia0, ib0, ib1, neg));
         this.tris.push(orientTriangle(ia0, ib1, ia1, neg));
+      }
+    }
+  }
+
+  /**
+   * 绕 z 轴回转截面（r-z 平面简单闭合多边形，全部 r>0）生成封闭水密环面壳体。
+   * 相邻截面段共用同一极角顶点坐标保证逐边配对；自动校正截面为 CCW 并按边外法向 (dz,-dr) 定向。
+   * 可在同一 MeshBuilder 多次调用叠加互不重叠的多个壳体（如轴承内圈与外圈）。
+   */
+  addRevolvedRing(profile: V2[], seg = 120): void {
+    if (profile.length < 3) throw new Error("回转截面至少需要 3 个顶点");
+    if (!Number.isInteger(seg) || seg < 8) throw new Error(`回转分段数 seg 须为 ≥8 的整数（当前 ${seg}）`);
+    for (const [r] of profile) {
+      if (!Number.isFinite(r) || r <= 0) throw new Error(`回转截面半径必须为正数（当前 r=${r}）`);
+    }
+    const pts: V2[] = (signedArea2D(profile) >= 0 ? profile : [...profile].reverse()).map((p) => [p[0], p[1]] as V2);
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[i]!, p1 = pts[(i + 1) % n]!;
+      if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 1e-9) throw new Error(`回转截面存在重复相邻顶点（索引 ${i}）`);
+    }
+    if (Math.abs(signedArea2D(pts)) < 1e-9) throw new Error("回转截面面积为零");
+    const pointAt = (r: number, z: number, a: number): V3 => [r * Math.cos(a), r * Math.sin(a), z];
+    for (let j = 0; j < seg; j++) {
+      const a0 = (2 * Math.PI * j) / seg;
+      const a1 = (2 * Math.PI * (j + 1)) / seg;
+      const am = (a0 + a1) / 2;
+      const cm = Math.cos(am), sm = Math.sin(am);
+      for (let i = 0; i < n; i++) {
+        const [r0, z0] = pts[i]!;
+        const [r1, z1] = pts[(i + 1) % n]!;
+        const dr = r1 - r0, dz = z1 - z0;
+        const len = Math.hypot(dr, dz);
+        const expN: V3 = [(dz / len) * cm, (dz / len) * sm, -dr / len];
+        const A0 = pointAt(r0, z0, a0), A1 = pointAt(r0, z0, a1);
+        const B0 = pointAt(r1, z1, a0), B1 = pointAt(r1, z1, a1);
+        this.tris.push(orientTriangle(A0, B0, B1, expN));
+        this.tris.push(orientTriangle(A0, B1, A1, expN));
       }
     }
   }

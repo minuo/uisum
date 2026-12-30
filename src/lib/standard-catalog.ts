@@ -11,7 +11,7 @@
  * - 厚度口径：PN 欧洲体系表列法兰厚度 C 已包含 RF 凸台高度 f1（成品总高 = C，外圈光身板厚 = C − f1；
  *   仅 RJ 环连接面另加槽深）。已由 EN 1092-1 Type 01 PL DN50 PN16 标准理论重量 2.47 kg 反算验证（按 17+3 mm 得 2.469 kg）。
  */
-import { MeshBuilder, circle, type V2 } from "./cad-kit";
+import { MeshBuilder, circle, revolvedRingVolumeMm3, type V2 } from "./cad-kit";
 import type { DimensionSpec, MetaJson } from "./meta-schema";
 
 export interface FlangeCatalogRow {
@@ -482,6 +482,374 @@ export function buildHexNutMeta(
     classification: {
       categories: ["mechanical/fasteners"],
       tags: ["螺母", "六角螺母", "GB/T6170", `M${r.size}`, "紧固件", "1型六角螺母", "粗牙螺母", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}
+
+/* ===================== GB/T 276-2013 深沟球轴承（02 系列）目录 ===================== */
+
+export interface BearingCatalogRow {
+  /** 轴承型号代号，如 "6204" */
+  code: string;
+  /** 内径 d，mm */
+  d: number;
+  /** 外径 D，mm */
+  D: number;
+  /** 宽度 B，mm */
+  B: number;
+  /** 最小倒角尺寸 r_smin，mm */
+  rMin: number;
+}
+
+export interface BearingFamily {
+  id: "bearing-276";
+  standardCode: "GB/T 276-2013";
+  tableRef: string;
+  rows: BearingCatalogRow[];
+}
+
+/**
+ * GB/T 276-2013 深沟球轴承 02 系列（连续优选型号 6201–6210）。
+ * 核准源：全国滚动轴承标准化技术委员会（sactc98.com）公开的 GB/T 276-2013 标准原文尺寸表（d/D/B/r_smin 列）。
+ */
+export const BEARING_GB276_ROWS: BearingCatalogRow[] = [
+  { code: "6201", d: 12, D: 32, B: 10, rMin: 0.6 },
+  { code: "6202", d: 15, D: 35, B: 11, rMin: 0.6 },
+  { code: "6203", d: 17, D: 40, B: 12, rMin: 0.6 },
+  { code: "6204", d: 20, D: 47, B: 14, rMin: 1.0 },
+  { code: "6205", d: 25, D: 52, B: 15, rMin: 1.0 },
+  { code: "6206", d: 30, D: 62, B: 16, rMin: 1.0 },
+  { code: "6207", d: 35, D: 72, B: 17, rMin: 1.1 },
+  { code: "6208", d: 40, D: 80, B: 18, rMin: 1.1 },
+  { code: "6209", d: 45, D: 85, B: 19, rMin: 1.1 },
+  { code: "6210", d: 50, D: 90, B: 20, rMin: 1.1 },
+];
+
+export const BEARING_FAMILY_276: BearingFamily = {
+  id: "bearing-276",
+  standardCode: "GB/T 276-2013",
+  tableRef: "GB/T 276-2013 深沟球轴承外形尺寸表（02 系列 d/D/B/r_smin）",
+  rows: BEARING_GB276_ROWS,
+};
+
+export function bearingSlug(r: BearingCatalogRow): string {
+  return `gb276-${r.code}-deep-groove-bearing`;
+}
+
+/** 深沟球轴承简化截面派生尺寸（仅由公称 d/D/B/r_smin 确定性推导，钢球/保持架未建）。 */
+export function bearingRingDims(r: BearingCatalogRow): { rBore: number; rOuter: number; rIrSh: number; rOrSh: number; chamfer: number; grooveW: number } {
+  const span = (r.D - r.d) / 2;
+  return {
+    rBore: r.d / 2,
+    rOuter: r.D / 2,
+    rIrSh: r.d / 2 + 0.28 * span,
+    rOrSh: r.D / 2 - 0.28 * span,
+    chamfer: Math.min(r.rMin, 0.25 * r.B, 0.06 * span),
+    grooveW: 0.36 * r.B,
+  };
+}
+
+export function validateBearingRow(r: BearingCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["d", r.d], ["D", r.D], ["B", r.B], ["rMin", r.rMin]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (!/^\d{4}$/.test(r.code)) errors.push(`轴承型号 code 须为 4 位数字代号：${r.code}`);
+  if (r.D <= r.d) errors.push(`外径 D=${r.D} 必须大于内径 d=${r.d}`);
+  const g = bearingRingDims(r);
+  const gd = 0.06 * ((r.D - r.d) / 2);
+  if (g.rOrSh - g.rIrSh <= 1) errors.push("内外圈肩部间隙过小，无法保证多壳体独立分离");
+  if (g.chamfer <= 0 || g.chamfer >= r.B * 0.3 || g.chamfer >= 0.2 * (r.D - r.d) / 2) errors.push("倒角尺寸超出肩宽/宽度允许范围");
+  if (g.grooveW / 2 + g.chamfer >= r.B / 2) errors.push("滚道槽宽与倒角重叠");
+  if (g.rIrSh - gd <= g.rBore + 1 || g.rOrSh + gd >= g.rOuter - 1) errors.push("滚道槽过深导致套圈壁厚不足");
+  return errors;
+}
+
+export interface BearingBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+  profiles: { inner: V2[]; outer: V2[] };
+}
+
+/** 内圈与外圈两个不相交回转截面壳体：外圈带内滚道槽、内圈带外滚道槽与四角倒角。 */
+export function bearingProfiles(r: BearingCatalogRow): { inner: V2[]; outer: V2[] } {
+  const g = bearingRingDims(r);
+  const gd = 0.06 * ((r.D - r.d) / 2);
+  const c = g.chamfer, gw = g.grooveW, B = r.B, zc = B / 2;
+  const rIg = g.rIrSh - gd, rOg = g.rOrSh + gd;
+  const inner: V2[] = [
+    [g.rBore + c, 0],
+    [g.rIrSh - c, 0],
+    [g.rIrSh, c],
+    [g.rIrSh, zc - gw / 2],
+    [rIg, zc - gw / 2],
+    [rIg, zc + gw / 2],
+    [g.rIrSh, zc + gw / 2],
+    [g.rIrSh, B - c],
+    [g.rIrSh - c, B],
+    [g.rBore + c, B],
+    [g.rBore, B - c],
+    [g.rBore, c],
+  ];
+  const outer: V2[] = [
+    [g.rOrSh + c, 0],
+    [g.rOuter - c, 0],
+    [g.rOuter, c],
+    [g.rOuter, B - c],
+    [g.rOuter - c, B],
+    [g.rOrSh + c, B],
+    [g.rOrSh, B - c],
+    [g.rOrSh, zc + gw / 2],
+    [rOg, zc + gw / 2],
+    [rOg, zc - gw / 2],
+    [g.rOrSh, zc - gw / 2],
+    [g.rOrSh, c],
+  ];
+  return { inner, outer };
+}
+
+export function buildDeepGrooveBearingMesh(r: BearingCatalogRow): BearingBuildResult {
+  const errors = validateBearingRow(r);
+  if (errors.length > 0) throw new Error(`轴承尺寸表校验失败（${r.code}）：${errors.join("；")}`);
+  const profiles = bearingProfiles(r);
+  const mesh = new MeshBuilder();
+  mesh.addRevolvedRing(profiles.inner, 144);
+  mesh.addRevolvedRing(profiles.outer, 144);
+  const info = mesh.inspect();
+  const theoreticalVolumeMm3 = revolvedRingVolumeMm3(profiles.inner) + revolvedRingVolumeMm3(profiles.outer);
+  const relErr = Math.abs(info.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+  if (relErr >= 0.002) {
+    throw new Error(`轴承 ${r.code} 网格体积与截面理论积分偏差 ${(relErr * 100).toFixed(3)}% 超限`);
+  }
+  return { mesh, info, theoreticalVolumeMm3, massKg: (info.volumeMm3 / 1000) * 7.85 / 1000, profiles };
+}
+
+export function buildDeepGrooveBearingMeta(
+  r: BearingCatalogRow,
+  built: Pick<BearingBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const dims = bearingRingDims(r);
+  const pitchDia = (r.d + r.D) / 2;
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "d", label: "轴承内径", value: r.d, unit: "mm" },
+    { symbol: "D", label: "轴承外径", value: r.D, unit: "mm" },
+    { symbol: "B", label: "轴承宽度", value: r.B, unit: "mm" },
+    { symbol: "r_smin", label: "最小倒角尺寸 r_smin", value: r.rMin, unit: "mm" },
+    { symbol: "D_pw", label: "轴承节圆直径（(d+D)/2）", value: pitchDia, unit: "mm" },
+  ];
+  return {
+    schema_version: 1,
+    title: `${r.code} 深沟球轴承（GB/T 276 02 系列 ${r.d}×${r.D}×${r.B}）3D 模型`,
+    summary:
+      `按 GB/T 276-2013 02 系列深沟球轴承 ${r.code} 公称外形尺寸建模：内径 d=${r.d} mm、外径 D=${r.D} mm、宽度 B=${r.B} mm，` +
+      `最小倒角尺寸 r_smin=${r.rMin} mm（角部以倒角腿 ${dims.chamfer.toFixed(2)} mm 简化表示），节圆直径约 ${pitchDia} mm。` +
+      `模型由内圈与外圈两个独立分离的回转截面壳体组成（内肩径 ${(2 * dims.rIrSh).toFixed(2)} mm、外肩径 ${(2 * dims.rOrSh).toFixed(2)} mm，含滚道台阶简化），` +
+      `未建钢球、保持架与真实滚道曲率，两个套圈网格各自封闭水密、互不相交。` +
+      `环圈净体积 ${volCm3.toFixed(2)} cm³，对应钢环质量约 ${built.massKg.toFixed(3)} kg（注意非整轴承含球重量）。` +
+      `适用于轴系装配空间占位、安装包络校核与轴承座干涉检查。`,
+    kind: "3d",
+    specs: {
+      standard_code: BEARING_FAMILY_276.standardCode,
+      part_type: "深沟球轴承",
+      series: "02 系列",
+      nominal_size: r.code,
+      material: "轴承钢 GCr15（参考）",
+      dimensions,
+      notes:
+        `公称 d×D×B 与 r_smin 取自 GB/T 276-2013 标准原文尺寸表；内肩外径 ${(2 * dims.rIrSh).toFixed(2)} mm、外圈内肩径 ${(2 * dims.rOrSh).toFixed(2)} mm 为按公称尺寸比例推导的建模简化值，` +
+        `非标准强制列项。模型省略钢球与保持架，套圈角部以直角倒角近似 r_smin 圆角，因此环圈净重不可直接当作整轴承目录重量使用。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，内径 d=${r.d}、外径 D=${r.D}、宽度 B=${r.B}、r_smin=${r.rMin} 取自 ${BEARING_FAMILY_276.tableRef}（型号 ${r.code}）`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自国家标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/bearings"],
+      tags: ["轴承", "深沟球轴承", "滚动轴承", r.code, "GB/T276", "机械零件", "传动件", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}
+
+/* ===================== GB/T 12459-2017 90° 长半径对焊弯头（Ⅰ系列）目录 ===================== */
+
+export interface ElbowCatalogRow {
+  dn: number;
+  /** Ⅰ系列坡口外径 D，mm（GB/T 12459-2017 表 2 固定值） */
+  OD: number;
+  /** 90° 中心至端面距离 A（弯曲半径 R），mm（GB/T 12459-2017 表 2 固定值） */
+  A: number;
+  /** 建模壁厚 t，mm（标准表 2 不固定壁厚，工程订货按 Sch 等级选定，此处为显式建模设定值） */
+  t: number;
+}
+
+export interface ElbowFamily {
+  id: "elbow-12459";
+  standardCode: "GB/T 12459-2017";
+  tableRef: string;
+  rows: ElbowCatalogRow[];
+}
+
+/**
+ * GB/T 12459-2017 90° 长半径对焊弯头 Ⅰ系列（美标管外径系列，12 个整数公制 DN 档，不含 NPS 3.5/DN90 特殊档）。
+ * D 与 A 核准源：国家标准全文公开系统 openstd.samr.gov.cn GB/T 12459-2017 表 2，多源交叉核对一致。
+ * 注意 DN65 Ⅰ系列外径为 73.0 mm（不同于 HG 法兰 A 系列 76.1 mm），既有模型曾误用 76.1 已在 R2-C 修正。
+ * 壁厚 t 非 GB/T 12459 表 2 固定值：沿用既有 4 档建模 t（DN50/65/80=3.2、DN100=3.6）保持原几何连续，其余档按管径匹配显式设定。
+ */
+export const ELBOW_GB12459_ROWS: ElbowCatalogRow[] = [
+  { dn: 15, OD: 21.3, A: 38, t: 2.8 },
+  { dn: 20, OD: 26.9, A: 38, t: 2.8 },
+  { dn: 25, OD: 33.7, A: 38, t: 2.8 },
+  { dn: 32, OD: 42.4, A: 48, t: 3.2 },
+  { dn: 40, OD: 48.3, A: 57, t: 3.2 },
+  { dn: 50, OD: 60.3, A: 76, t: 3.2 },
+  { dn: 65, OD: 73.0, A: 95, t: 3.2 },
+  { dn: 80, OD: 88.9, A: 114, t: 3.2 },
+  { dn: 100, OD: 114.3, A: 152, t: 3.6 },
+  { dn: 125, OD: 141.3, A: 190, t: 4.0 },
+  { dn: 150, OD: 168.3, A: 229, t: 4.0 },
+  { dn: 200, OD: 219.1, A: 305, t: 4.5 },
+];
+
+export const ELBOW_FAMILY_12459: ElbowFamily = {
+  id: "elbow-12459",
+  standardCode: "GB/T 12459-2017",
+  tableRef: "GB/T 12459-2017 表 2 长半径弯头尺寸（Ⅰ系列外径 D 与 90° 中心至端面 A）",
+  rows: ELBOW_GB12459_ROWS,
+};
+
+export function elbowSlug(r: ElbowCatalogRow): string {
+  return `dn${r.dn}-lr90-elbow`;
+}
+
+export function elbowInnerDiameter(r: ElbowCatalogRow): number {
+  return Number((r.OD - 2 * r.t).toFixed(2));
+}
+
+export function validateElbowRow(r: ElbowCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["dn", r.dn], ["OD", r.OD], ["A", r.A], ["t", r.t]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (r.t >= r.OD / 4) errors.push(`建模壁厚 t=${r.t} 过厚（须小于外径的 1/4=${(r.OD / 4).toFixed(2)}）`);
+  if (r.A <= r.OD / 2) errors.push(`弯曲半径 A=${r.A} 必须大于端面外半径 OD/2=${(r.OD / 2).toFixed(2)} 以保证弯管内侧不越心`);
+  return errors;
+}
+
+export interface ElbowBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+}
+
+export function buildElbowMesh(r: ElbowCatalogRow): ElbowBuildResult {
+  const errors = validateElbowRow(r);
+  if (errors.length > 0) throw new Error(`弯头尺寸表校验失败（DN${r.dn}）：${errors.join("；")}`);
+  const ID = elbowInnerDiameter(r);
+  const mesh = new MeshBuilder();
+  mesh.addElbow(r.A, r.OD, ID, 48, 72);
+  const info = mesh.inspect();
+  // 90° 弯管连续圆环体理论体积：1/4 × 2πR × π/4 (OD²−ID²) = π²·R·(OD²−ID²)/8
+  const theoreticalVolumeMm3 = (Math.PI ** 2 * r.A * (r.OD ** 2 - ID ** 2)) / 8;
+  const relErr = Math.abs(info.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+  if (relErr >= 0.01) throw new Error(`弯头 DN${r.dn} 网格体积与弯管理论体积偏差 ${(relErr * 100).toFixed(2)}% 超限`);
+  return { mesh, info, theoreticalVolumeMm3, massKg: (info.volumeMm3 / 1000) * 7.85 / 1000 };
+}
+
+export function buildElbowMeta(
+  r: ElbowCatalogRow,
+  built: Pick<ElbowBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const ID = elbowInnerDiameter(r);
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "DN", label: "公称尺寸", value: `DN${r.dn}`, unit: "" },
+    { symbol: "D", label: "坡口外径（Ⅰ系列）", value: r.OD, unit: "mm" },
+    { symbol: "A", label: "中心至端面距离（90°）", value: r.A, unit: "mm" },
+    { symbol: "t", label: "建模壁厚（非标准定值）", value: r.t, unit: "mm" },
+    { symbol: "ID", label: "管内径（OD−2t）", value: ID, unit: "mm" },
+  ];
+  return {
+    schema_version: 1,
+    title: `DN${r.dn} 90° 长半径对焊弯头（GB/T 12459 Ⅰ系列）3D 模型`,
+    summary:
+      `按 GB/T 12459-2017 Ⅰ系列（美标管外径）90° 长半径（LR）对焊弯头建模：端面坡口外径 D=${r.OD} mm，` +
+      `中心至端面距离 A=${r.A} mm（弯曲半径 R=${r.A} mm，均为标准表 2 规定值），本模型壁厚 t=${r.t} mm（内径 φ${ID} mm）。` +
+      `壁厚 t 为建模设定值——GB/T 12459 表 2 不固定壁厚，工程订货壁厚应按 Sch 等级（如 Sch20/Sch40/Sch80）另行选定。` +
+      `弯管由 48 段圆弧扫掠生成，内外壁与两端环面逐边配对水密（未建焊接坡口与椭圆度偏差），体积 ${volCm3.toFixed(2)} cm³，20# 钢参考质量约 ${built.massKg.toFixed(2)} kg。`,
+    kind: "3d",
+    specs: {
+      standard_code: ELBOW_FAMILY_12459.standardCode,
+      part_type: "对焊弯头 90° LR",
+      series: "Ⅰ系列",
+      nominal_size: `DN${r.dn}`,
+      material: "20# 钢（参考）",
+      dimensions,
+      notes:
+        `外径 D=${r.OD} mm 与中心至端面 A=${r.A} mm 取自 GB/T 12459-2017 表 2（Ⅰ系列）。注意 DN65 Ⅰ系列外径为 73.0 mm，` +
+        `与 HG/T 20592 A 系列钢管外径 76.1 mm（对应 DN65 B 系列管外径 76 mm）体系不同不可混用；` +
+        `壁厚 t=${r.t} mm 为显式建模参数而非标准定值，故不设压力等级字段，耐压能力须按实际选用的 Sch 壁厚与材质核算。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，外径 D=${r.OD} 与中心至端面 A=${r.A} 取自 ${ELBOW_FAMILY_12459.tableRef}（DN${r.dn} Ⅰ系列），壁厚 t=${r.t} 为建模设定值`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自国家标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/fittings"],
+      tags: ["弯头", "90度弯头", "长半径弯头", `DN${r.dn}`, "GB/T12459", "对焊管件", "管件", "stl"],
     },
     previews: {
       turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),

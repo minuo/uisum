@@ -129,3 +129,80 @@ describe("GB/T 6170-2015 1 型六角螺母尺寸目录", () => {
     }
   });
 });
+
+import {
+  BEARING_GB276_ROWS,
+  ELBOW_GB12459_ROWS,
+  bearingSlug,
+  buildDeepGrooveBearingMesh,
+  buildDeepGrooveBearingMeta,
+  buildElbowMesh,
+  buildElbowMeta,
+  elbowInnerDiameter,
+  elbowSlug,
+  validateBearingRow,
+  validateElbowRow,
+} from "../src/lib/standard-catalog";
+
+describe("GB/T 276-2013 深沟球轴承 02 系列尺寸目录", () => {
+  it("收录 6201–6210 连续 10 个优选型号，d/D/B/r_smin 与标准表一致且 slug 规范", () => {
+    expect(BEARING_GB276_ROWS.map((r) => r.code)).toEqual(["6201", "6202", "6203", "6204", "6205", "6206", "6207", "6208", "6209", "6210"]);
+    expect(BEARING_GB276_ROWS.find((r) => r.code === "6204")).toMatchObject({ d: 20, D: 47, B: 14, rMin: 1 });
+    expect(BEARING_GB276_ROWS.find((r) => r.code === "6210")).toMatchObject({ d: 50, D: 90, B: 20, rMin: 1.1 });
+    for (const r of BEARING_GB276_ROWS) {
+      expect(validateBearingRow(r)).toEqual([]);
+      expect(bearingSlug(r)).toBe(`gb276-${r.code}-deep-groove-bearing`);
+    }
+  });
+
+  it("拦截非法轴承几何（外径不大于内径、非 4 位型号）", () => {
+    expect(validateBearingRow({ code: "62", d: 20, D: 47, B: 14, rMin: 1 })[0]).toMatch(/4 位数字/);
+    expect(validateBearingRow({ code: "6204", d: 50, D: 47, B: 14, rMin: 1 }).some((e) => e.includes("必须大于内径"))).toBe(true);
+  });
+
+  it("10 档轴承网格 bbox=[D,D,B] 水密且 meta 通过 Schema 校验", () => {
+    for (const r of BEARING_GB276_ROWS) {
+      const b = buildDeepGrooveBearingMesh(r);
+      expect(b.info.bbox[0]).toBeCloseTo(r.D, 3);
+      expect(b.info.bbox[1]).toBeCloseTo(r.D, 3);
+      expect(b.info.bbox[2]).toBeCloseTo(r.B, 3);
+      const meta = buildDeepGrooveBearingMeta(r, b, `sources/${bearingSlug(r)}.stl`, "a".repeat(64), 1024);
+      const check = validateMetaJson(meta);
+      expect(check.ok, check.ok ? "" : check.errors.join(";")).toBe(true);
+      expect(meta.specs?.nominal_size).toBe(r.code);
+      expect(meta.specs?.pressure_rating).toBeUndefined();
+    }
+  });
+});
+
+describe("GB/T 12459-2017 90° LR 弯头 Ⅰ系列目录", () => {
+  it("收录 12 个整数公制 DN 档，DN65 Ⅰ系列外径修正为 73.0（非 76.1）", () => {
+    expect(ELBOW_GB12459_ROWS.map((r) => r.dn)).toEqual([15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200]);
+    expect(ELBOW_GB12459_ROWS.find((r) => r.dn === 65)).toMatchObject({ OD: 73.0, A: 95 });
+    expect(ELBOW_GB12459_ROWS.find((r) => r.dn === 200)).toMatchObject({ OD: 219.1, A: 305 });
+    for (const r of ELBOW_GB12459_ROWS) {
+      expect(validateElbowRow(r)).toEqual([]);
+      expect(elbowSlug(r)).toBe(`dn${r.dn}-lr90-elbow`);
+      expect(elbowInnerDiameter(r)).toBeCloseTo(r.OD - 2 * r.t, 2);
+    }
+  });
+
+  it("拦截壁厚过厚或弯曲半径越心的非法弯头参数", () => {
+    expect(validateElbowRow({ dn: 50, OD: 60.3, A: 76, t: 20 }).length).toBeGreaterThan(0);
+    expect(validateElbowRow({ dn: 50, OD: 60.3, A: 25, t: 3 }).some((e) => e.includes("弯曲半径"))).toBe(true);
+  });
+
+  it("12 档弯头网格 bbox=[A+OD/2, A+OD/2, OD] 水密且 meta 通过 Schema、不含 pressure_rating", () => {
+    for (const r of ELBOW_GB12459_ROWS) {
+      const b = buildElbowMesh(r);
+      expect(b.info.bbox[0]).toBeCloseTo(r.A + r.OD / 2, 3);
+      expect(b.info.bbox[2]).toBeCloseTo(r.OD, 3);
+      const meta = buildElbowMeta(r, b, `sources/${elbowSlug(r)}.stl`, "b".repeat(64), 1024);
+      const check = validateMetaJson(meta);
+      expect(check.ok, check.ok ? "" : check.errors.join(";")).toBe(true);
+      expect(meta.specs?.nominal_size).toBe(`DN${r.dn}`);
+      expect(meta.specs?.standard_code).toBe("GB/T 12459-2017");
+      expect(meta.specs?.pressure_rating).toBeUndefined();
+    }
+  });
+});

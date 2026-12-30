@@ -20,7 +20,16 @@ import { redis } from "../lib/rate-limit";
 import { commitAssetEvent, OUTBOX_EVENT } from "../lib/outbox";
 import { handleSyncCache, compensatePendingOutbox } from "../worker/sync-cache-job";
 import { getP0Queue, JOBS } from "../worker/queues";
-import { FLANGE_FAMILIES, NUT_GB6170_ROWS, flangeSlug, nutSlug } from "../lib/standard-catalog";
+import {
+  BEARING_GB276_ROWS,
+  ELBOW_GB12459_ROWS,
+  FLANGE_FAMILIES,
+  NUT_GB6170_ROWS,
+  bearingSlug,
+  elbowSlug,
+  flangeSlug,
+  nutSlug,
+} from "../lib/standard-catalog";
 
 const BASE = (process.env.VERIFY_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const PUBLIC_BASE = env.PUBLIC_BASE_URL.replace(/\/$/, "");
@@ -445,6 +454,42 @@ async function main() {
     assertEqual(nutBad.length, 0, `GB/T 6170 优选 8 档螺母全部 published，bbox 对边/厚度准确且带 GB/T 6170-2015 specs${nutBad.length ? "（" + nutBad.join(";") + "）" : ""}`);
     const nutM24Search = await apiSearch("M24 螺母");
     assert(nutM24Search.items.some((i) => i.slug === "gb6170-m24-hex-nut") && !nutM24Search.items.some((i) => i.slug === "gb6170-m8-hex-nut"), "多词「M24 螺母」命中 M24 螺母而不混入其他规格螺母");
+
+    // R2-C：GB/T 276-2013 深沟球轴承 10 档 + GB/T 12459-2017 弯头 12 档（含 #57 DN65 外径 76.1→73.0 修正）
+    type CatalogMeta = { geometry?: { bbox?: number[] }; specs?: { nominal_size?: string; standard_code?: string; pressure_rating?: string; dimensions?: Array<{ symbol: string; value: number | string }> } };
+    const bearingSlugs = BEARING_GB276_ROWS.map((r) => bearingSlug(r));
+    const bearingsDb = await prisma.asset.findMany({ where: { slug: { in: bearingSlugs }, status: "published" }, select: { slug: true, meta: true } });
+    const bBySlug = new Map(bearingsDb.map((r) => [r.slug, r.meta as CatalogMeta]));
+    const bBad: string[] = [];
+    for (const r of BEARING_GB276_ROWS) {
+      const m = bBySlug.get(bearingSlug(r));
+      if (!m || m.geometry?.bbox?.[0] !== r.D || m.geometry?.bbox?.[1] !== r.D || m.geometry?.bbox?.[2] !== r.B || m.specs?.nominal_size !== r.code || m.specs?.standard_code !== "GB/T 276-2013") {
+        bBad.push(`${r.code}:${JSON.stringify(m?.geometry?.bbox)}`);
+      }
+    }
+    assertEqual(bBad.length, 0, `GB/T 276 02 系列 10 档深沟球轴承全部 published，bbox=[D,D,B] 与 d/D/B specs 准确${bBad.length ? "（" + bBad.join(";") + "）" : ""}`);
+
+    const elbowSlugs = ELBOW_GB12459_ROWS.map((r) => elbowSlug(r));
+    const elbowsDb = await prisma.asset.findMany({ where: { slug: { in: elbowSlugs }, status: "published" }, select: { slug: true, meta: true } });
+    const eBySlug = new Map(elbowsDb.map((r) => [r.slug, r.meta as CatalogMeta]));
+    const eBad: string[] = [];
+    for (const r of ELBOW_GB12459_ROWS) {
+      const m = eBySlug.get(elbowSlug(r));
+      const odDim = m?.specs?.dimensions?.find((d) => d.symbol === "D")?.value;
+      if (!m || m.geometry?.bbox?.[2] !== r.OD || odDim !== r.OD || m.specs?.nominal_size !== `DN${r.dn}` || m.specs?.standard_code !== "GB/T 12459-2017" || m.specs?.pressure_rating !== undefined) {
+        eBad.push(`${r.dn}:${JSON.stringify(m?.geometry?.bbox)}`);
+      }
+    }
+    assertEqual(eBad.length, 0, `GB/T 12459 Ⅰ系列 12 档弯头全部 published，外径 D 准确（DN65=73.0 已修正）且不设压力等级字段${eBad.length ? "（" + eBad.join(";") + "）" : ""}`);
+
+    const b6205Search = await apiSearch("6205 轴承");
+    assert(b6205Search.items.some((i) => i.slug === "gb276-6205-deep-groove-bearing") && !b6205Search.items.some((i) => i.slug === "gb276-6204-deep-groove-bearing"), "多词「6205 轴承」精确命中 6205 型号而不混入 6204");
+    const elbowSearch = await apiSearch("DN125 弯头");
+    assert(elbowSearch.items.some((i) => i.slug === "dn125-lr90-elbow") && !elbowSearch.items.some((i) => i.slug === "dn150-lr90-elbow" || i.slug === "dn125-pn10-flange"), "多词「DN125 弯头」命中 DN125 弯头且不混入 DN150 弯头或法兰");
+    const bearingCatHtml = await (await fetchRaw("/categories/mechanical/bearings/")).text();
+    assert(bearingCatHtml.includes("/assets/gb276-6204-deep-groove-bearing/") && bearingCatHtml.includes("/assets/gb276-6210-deep-groove-bearing/"), "轴承分类页展示目录化深沟球轴承 6204 与 6210");
+    const fittingCatHtml = await (await fetchRaw("/categories/mechanical/fittings/")).text();
+    assert(fittingCatHtml.includes("/assets/dn15-lr90-elbow/") && fittingCatHtml.includes("/assets/dn200-lr90-elbow/"), "管件分类页单页展示扩充后的 DN15 与 DN200 弯头");
     const searchPage = await fetchRaw(`/?q=${runToken}`);
     const searchHtml = await searchPage.text();
     assertEqual(searchPage.status, 200, "首页 ?q= 搜索页可访问");
@@ -1081,6 +1126,11 @@ async function main() {
     assert(pn25Dn100Html.includes('data-testid="engineering-specs"') && pn25Dn100Html.includes("162 mm") && pn25Dn100Html.includes("235 mm") && pn16Dn100Html.includes("158 mm"), "DN100 PN25（D=235, d=162）与 PN16（D=220, d=158）规格尺寸准确区分");
     const nutM6Html = (await (await fetchRaw("/assets/gb6170-m6-hex-nut/")).text()).replace(/<!-- -->/g, "");
     assert(nutM6Html.includes('data-testid="engineering-specs"') && nutM6Html.includes("GB/T 6170-2015") && nutM6Html.includes("11.05 mm") && nutM6Html.includes("5.2 mm"), "目录新建 M6 螺母详情页展示工程规格、对边 e_min=11.05 mm 与厚度 5.2 mm");
+    const bearing6204Html = (await (await fetchRaw("/assets/gb276-6204-deep-groove-bearing/")).text()).replace(/<!-- -->/g, "");
+    assert(bearing6204Html.includes('data-testid="engineering-specs"') && bearing6204Html.includes("GB/T 276-2013") && bearing6204Html.includes("47 mm") && bearing6204Html.includes("14 mm"), "轴承 6204 详情页展示 GB/T 276-2013 工程规格与 D=47、B=14 mm");
+    const elbowDn65Html = (await (await fetchRaw("/assets/dn65-lr90-elbow/")).text()).replace(/<!-- -->/g, "");
+    const elbowSpecsPart = (elbowDn65Html.split('data-testid="engineering-specs"')[1] ?? "").split("</table>")[0] ?? "";
+    assert(elbowSpecsPart.includes("GB/T 12459-2017") && elbowSpecsPart.includes("73 mm") && !elbowSpecsPart.includes("76.1 mm"), "DN65 弯头详情页规格表外径已修正为 73 mm（GB/T 12459-2017 Ⅰ系列）而非 76.1 mm");
     const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
     assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();
