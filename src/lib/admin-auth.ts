@@ -3,6 +3,9 @@ import { NextResponse } from "next/server";
 import { env } from "./env";
 import { apiError } from "./http";
 
+export const ADMIN_TOKEN_COOKIE = "admin_token";
+export const ADMIN_CSRF_COOKIE = "admin_csrf";
+
 function equalSecret(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);

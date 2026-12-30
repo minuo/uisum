@@ -27,8 +27,14 @@ export function apiError(
   );
 }
 
+function toJsonSafe(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v: unknown) => (typeof v === "bigint" ? Number(v) : v)),
+  );
+}
+
 export function apiOk(request: Request, data: unknown, status = 200): NextResponse {
-  return NextResponse.json(data, {
+  return NextResponse.json(toJsonSafe(data), {
     status,
     headers: { ...NO_STORE_HEADERS, "X-Request-Id": getRequestId(request) },
   });

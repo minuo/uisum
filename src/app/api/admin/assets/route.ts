@@ -16,6 +16,50 @@ const createSchema = z.object({
   license_statement: z.string().min(1),
 });
 
+const STATUS_VALUES = ["draft", "uploaded", "validating", "reviewed", "published", "rejected", "unpublished"];
+
+// 资源列表：供 /admin 网页后台使用（IP 白名单 + 令牌/会话 Cookie 鉴权）。
+export async function GET(request: Request) {
+  const denied = authorizeAdmin(request);
+  if (denied) return denied;
+
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status") ?? "";
+  const q = url.searchParams.get("q")?.trim() ?? "";
+  const take = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+
+  const items = await prisma.asset.findMany({
+    where: {
+      ...(STATUS_VALUES.includes(status) ? { status } : {}),
+      ...(q ? { OR: [{ title: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] } : {}),
+    },
+    orderBy: { updatedAt: "desc" },
+    take,
+    include: {
+      categories: { include: { category: true } },
+      files: true,
+    },
+  });
+
+  return apiOk(request, {
+    items: items.map((a) => ({
+      asset_id: toJsonId(a.id),
+      slug: a.slug,
+      title: a.title,
+      kind: a.kind,
+      status: a.status,
+      preview_status: a.previewStatus,
+      preview_fail_reason: a.previewFailReason,
+      version: Number(a.version),
+      categories: a.categories.map((c) => c.category.slug),
+      file_formats: [...new Set(a.files.map((f) => f.format))],
+      published_at: a.publishedAt,
+      updated_at: a.updatedAt,
+      created_at: a.createdAt,
+    })),
+  });
+}
+
 export async function POST(request: Request) {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
