@@ -1,5 +1,6 @@
 // 前台浏览/筛选 URL 统一构造：省略空参数与第 1 页，避免产生无意义的 ?page=1 变体。
 export interface BrowseFilterParams {
+  category?: string;
   q?: string;
   format?: string;
   page?: number;
@@ -15,10 +16,12 @@ export function buildQueryString(entries: Array<[string, string | undefined]>): 
 }
 
 export function homeBrowseHref(input: BrowseFilterParams): string {
+  const category = input.category?.trim();
   const q = input.q?.trim();
   const format = input.format?.trim().toLowerCase();
   const page = input.page && input.page > 1 ? input.page : 1;
   const qs = buildQueryString([
+    ["category", category],
     ["q", q],
     ["format", format],
     ["page", page > 1 ? String(page) : undefined],

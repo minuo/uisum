@@ -804,16 +804,83 @@ async function main() {
     console.log("\n[验证⑥] 前台筛选浏览、相关资源、联盟点击计数与运营数据看板");
     const browseHomeHtml = await (await fetchRaw("/")).text();
     assert(
-      browseHomeHtml.includes('href="/categories/mechanical/flanges/"') && browseHomeHtml.includes('aria-label="按文件格式筛选"') && browseHomeHtml.includes('aria-label="按分类浏览"'),
-      "首页含分类导览（二级分类胶囊）与格式筛选胶囊",
+      browseHomeHtml.includes('href="/?category=mechanical%2Fflanges"') &&
+        browseHomeHtml.includes('href="/categories/mechanical/"') &&
+        browseHomeHtml.includes('aria-label="按文件格式筛选"') &&
+        browseHomeHtml.includes('aria-label="按分类浏览"') &&
+        browseHomeHtml.includes("工业标准件与 3D 模型资料库"),
+      "首页含原地筛选分类胶囊（?category=）与「查看全部」分类页入口、格式胶囊与 Hero",
     );
 
     const homeStlRes = await fetchRaw("/?format=stl");
     const homeStlHtml = await homeStlRes.text();
     assert(
-      homeStlRes.status === 200 && homeStlHtml.includes('content="noindex, follow"') && homeStlHtml.includes(`href="${PUBLIC_BASE}/"`) && homeStlHtml.includes("筛选结果"),
-      "首页 ?format=stl 筛选生效且 noindex + canonical 回 /",
+      homeStlRes.status === 200 &&
+        homeStlHtml.includes('content="noindex, follow"') &&
+        homeStlHtml.includes(`href="${PUBLIC_BASE}/"`) &&
+        homeStlHtml.includes("筛选结果") &&
+        homeStlHtml.includes("工业标准件与 3D 模型资料库"),
+      "首页 ?format=stl 筛选生效、Hero 常驻且 noindex + canonical 回 /",
     );
+
+    // 首页分类原地筛选：复用 categorySlug 子树聚合，Hero 保留、统计数字不变、noindex 回 /
+    const valveSlug = "mechanical/valves";
+    const valveCatCount = await prisma.asset.count({
+      where: { status: "published", categories: { some: { category: { OR: [{ slug: valveSlug }, { slug: { startsWith: `${valveSlug}/` } }] } } } },
+    });
+    const valveStlCount = await prisma.asset.count({
+      where: {
+        status: "published",
+        files: { some: { format: "stl" } },
+        categories: { some: { category: { OR: [{ slug: valveSlug }, { slug: { startsWith: `${valveSlug}/` } }] } } },
+      },
+    });
+    const globalPublishedCount = await prisma.asset.count({ where: { status: "published" } });
+    const homeCatRes = await fetchRaw(`/?category=${encodeURIComponent(valveSlug)}`);
+    const homeCatHtml = (await homeCatRes.text()).replace(/<!-- -->/g, "").replace(/&amp;/g, "&");
+    assert(
+      homeCatRes.status === 200 &&
+        homeCatHtml.includes('href="/?category=mechanical%2Fvalves"') &&
+        homeCatHtml.includes('href="/categories/mechanical/valves/"') &&
+        homeCatHtml.includes("进入「") &&
+        homeCatHtml.includes(`共 ${valveCatCount} 个已上架资源`) &&
+        homeCatHtml.includes('aria-label="按分类浏览"') &&
+        homeCatHtml.includes("清除筛选") &&
+        homeCatHtml.includes('content="noindex, follow"') &&
+        homeCatHtml.includes(`href="${PUBLIC_BASE}/"`),
+      `首页 ?category=${valveSlug} 原地筛选生效（共 ${valveCatCount} 个），胶囊高亮、分类页入口保留且 noindex + canonical 回 /`,
+    );
+    assert(
+      homeCatHtml.includes("工业标准件与 3D 模型资料库") &&
+        new RegExp(`data-testid="hero-total-models">\\s*${globalPublishedCount}\\s*<`).test(homeCatHtml),
+      `筛选态 Hero 常驻且「已上架模型」统计保持全局 ${globalPublishedCount}（不随筛选结果变化）`,
+    );
+    assert(
+      homeCatHtml.includes('href="/?category=mechanical%2Fvalves&format=stl"'),
+      "选中分类后切换格式胶囊保留 category 参数（组合筛选）",
+    );
+
+    const homeCatStlHtml = (
+      await (await fetchRaw(`/?category=${encodeURIComponent(valveSlug)}&format=stl`)).text()
+    ).replace(/<!-- -->/g, "").replace(/&amp;/g, "&");
+    assert(
+      homeCatStlHtml.includes(`共 ${valveStlCount} 个已上架资源`) && homeCatStlHtml.includes("工业标准件与 3D 模型资料库"),
+      `首页 category + format 组合筛选真实过滤（阀门 STL 共 ${valveStlCount} 个）`,
+    );
+
+    const homeSearchHtml = await (await fetchRaw("/?q=DN65")).text();
+    assert(homeSearchHtml.includes("工业标准件与 3D 模型资料库") && homeSearchHtml.includes("搜索「DN65」"), "首页关键词搜索 Hero 常驻且展示搜索标题");
+    assertEqual(
+      (await fetchRaw("/?category=mechanical/nonexistent-cat-xyz")).status,
+      404,
+      "首页指定不存在的 category 返回 404（不误展示 0 结果）",
+    );
+    assertEqual(
+      (await fetchRaw("/?category=Invalid_Category!")).status,
+      200,
+      "首页 category 参数格式非法时忽略该参数正常返回 200",
+    );
+
     const homeEmptyHtml = await (await fetchRaw(`/?q=zz-no-match-${runToken}`)).text();
     assert(homeEmptyHtml.includes("没有匹配的资源"), "首页无结果关键词展示明确空态文案");
 

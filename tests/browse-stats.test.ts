@@ -14,11 +14,17 @@ describe("前台浏览 URL 构造", () => {
     expect(buildQueryString([["q", "a&b=c"]])).toBe("?q=a%26b%3Dc");
   });
 
-  it("homeBrowseHref 在第 1 页与无筛选时收敛到 /，page>1 保留 q/format", () => {
+  it("homeBrowseHref 在第 1 页与无筛选时收敛到 /，page>1 保留 category/q/format", () => {
     expect(homeBrowseHref({})).toBe("/");
     expect(homeBrowseHref({ page: 1 })).toBe("/");
     expect(homeBrowseHref({ q: "DN65", format: "STL", page: 2 })).toBe("/?q=DN65&format=stl&page=2");
     expect(homeBrowseHref({ q: "", page: 3 })).toBe("/?page=3");
+    expect(homeBrowseHref({ category: "mechanical/flanges" })).toBe("/?category=mechanical%2Fflanges");
+    expect(homeBrowseHref({ category: "mechanical/valves", q: "DN65", format: "STEP", page: 2 })).toBe(
+      "/?category=mechanical%2Fvalves&q=DN65&format=step&page=2",
+    );
+    // 清除分类但保留其他条件
+    expect(homeBrowseHref({ category: "", q: "DN65", format: "stl" })).toBe("/?q=DN65&format=stl");
   });
 
   it("categoryBrowseHref 第 1 页走基础路径，第 N 页走路径分页并保留筛选", () => {

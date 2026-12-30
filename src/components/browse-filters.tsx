@@ -1,4 +1,5 @@
-// 纯服务端链接组件：筛选胶囊与分页链接可直接被爬虫抓取，无 JS 依赖。
+// 服务端组件即可使用 next/link：保留无 JS 可抓取的真实 href，同时客户端切换不刷新整页。
+import Link from "next/link";
 
 export function FormatPills({
   options,
@@ -18,15 +19,21 @@ export function FormatPills({
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按文件格式筛选">
       <span className="mr-0.5 text-xs text-[#9ca3af]">格式</span>
-      <a href={makeHref("")} className={pill(!activeFormat)} aria-current={!activeFormat ? "true" : undefined}>
+      <Link href={makeHref("")} scroll={false} className={pill(!activeFormat)} aria-current={!activeFormat ? "true" : undefined}>
         全部
-      </a>
+      </Link>
       {options.map((opt) => {
         const active = activeFormat === opt.format;
         return (
-          <a key={opt.format} href={makeHref(opt.format)} className={pill(active)} aria-current={active ? "true" : undefined}>
+          <Link
+            key={opt.format}
+            href={makeHref(opt.format)}
+            scroll={false}
+            className={pill(active)}
+            aria-current={active ? "true" : undefined}
+          >
             {opt.format.toUpperCase()} <span className={`ml-1 ${active ? "text-white/65" : "text-[#9ca3af]"}`}>{opt.count}</span>
-          </a>
+          </Link>
         );
       })}
     </div>
@@ -54,7 +61,7 @@ export function Pagination({
   return (
     <nav aria-label={label} className="flex flex-wrap items-center justify-center gap-2 pt-6 text-sm">
       {page > 1 ? (
-        <a rel="prev" href={makeHref(page - 1)} className={linkCls}>上一页</a>
+        <Link rel="prev" href={makeHref(page - 1)} className={linkCls}>上一页</Link>
       ) : (
         <span className="inline-flex h-9 items-center rounded-xl border border-[#f3f4f6] px-3 text-slate-300">上一页</span>
       )}
@@ -66,13 +73,13 @@ export function Pagination({
             {p === page ? (
               <span aria-current="page" className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl bg-ink px-3 text-white">{p}</span>
             ) : (
-              <a href={makeHref(p)} className={linkCls}>{p}</a>
+              <Link href={makeHref(p)} className={linkCls}>{p}</Link>
             )}
           </span>
         );
       })}
       {page < totalPages ? (
-        <a rel="next" href={makeHref(page + 1)} className={linkCls}>下一页</a>
+        <Link rel="next" href={makeHref(page + 1)} className={linkCls}>下一页</Link>
       ) : (
         <span className="inline-flex h-9 items-center rounded-xl border border-[#f3f4f6] px-3 text-slate-300">下一页</span>
       )}
