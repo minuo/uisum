@@ -1,9 +1,16 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TakedownsPanel } from "./takedowns-panel";
 import { StatsPanel } from "./stats-panel";
 import { CategoriesPanel, type AdminCategory } from "./categories-panel";
+import {
+  DEFAULT_ADMIN_ASSET_QUERY,
+  adminPaginationWindow,
+  buildAdminAssetListParams,
+  type AdminAssetListQuery,
+} from "@/lib/admin-asset-query";
+import { shortCategoryName } from "@/lib/category-meta";
 import {
   AdminApiError,
   adminHttpErrorMessage,
@@ -176,7 +183,6 @@ export default function AdminPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingTakedowns, setPendingTakedowns] = useState(0);
-  const [filterCategory, setFilterCategory] = useState("");
   const [reuploadTarget, setReuploadTarget] = useState<{ asset_id: number; slug: string } | null>(null);
   const [remoteDup, setRemoteDup] = useState<{ slug: string; asset: AssetRow | null } | null>(null);
   const [redirects, setRedirects] = useState<Array<{ id: number; from_path: string; to_path: string; http_status: number; note: string | null }>>([]);
@@ -185,13 +191,20 @@ export default function AdminPage() {
   const [rdNote, setRdNote] = useState("");
 
   const [assets, setAssets] = useState<AssetRow[]>([]);
-  const [allAssets, setAllAssets] = useState<AssetRow[]>([]);
+  const [assetsTotal, setAssetsTotal] = useState(0);
+  const [assetsPage, setAssetsPage] = useState(1);
+  const [assetsLimit, setAssetsLimit] = useState(20);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+  const [issueCount, setIssueCount] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filterStatus, setFilterStatus] = useState("");
   const [filterIssue, setFilterIssue] = useState(false);
+  const [filterCategory, setFilterCategory] = useState("");
   const [filterQ, setFilterQ] = useState("");
+  const [openMoreId, setOpenMoreId] = useState<number | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [detailMap, setDetailMap] = useState<Record<number, Detail | null>>({});
+  const listQueryRef = useRef<AdminAssetListQuery>({ ...DEFAULT_ADMIN_ASSET_QUERY });
 
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -211,27 +224,62 @@ export default function AdminPage() {
   const [editState, setEditState] = useState<EditState>(null);
   const [reasonState, setReasonState] = useState<ReasonState>(null);
 
-  const loadList = useCallback(async (status = filterStatus, q = filterQ, silent = false) => {
+  const loadList = useCallback(async (query: AdminAssetListQuery, silent = false) => {
     if (!silent) setLoadingList(true);
     try {
-      const params = new URLSearchParams({ limit: "200" });
-      if (status) params.set("status", status);
-      if (q) params.set("q", q);
-      const [filteredRes, allRes] = await Promise.all([
-        fetch(`${API}/assets/?${params.toString()}`, { credentials: "same-origin", cache: "no-store" }),
-        fetch(`${API}/assets/?limit=200`, { credentials: "same-origin", cache: "no-store" }),
-      ]);
-      const data = await readJson(filteredRes);
-      if (!filteredRes.ok) throw new Error(errorMessage(filteredRes, data));
+      const qs = buildAdminAssetListParams(query).toString();
+      const res = await fetch(`${API}/assets/?${qs}`, { credentials: "same-origin", cache: "no-store" });
+      const data = await readJson(res);
+      if (!res.ok) throw new Error(errorMessage(res, data));
+      const pageFromServer = typeof data.page === "number" ? data.page : query.page;
+      listQueryRef.current = { ...query, page: pageFromServer };
       setAssets((data.items as AssetRow[]) ?? []);
-      if (allRes.ok) {
-        const allData = await readJson(allRes);
-        setAllAssets((allData.items as AssetRow[]) ?? []);
-      }
+      setAssetsTotal(typeof data.total === "number" ? data.total : 0);
+      setAssetsPage(pageFromServer);
+      setAssetsLimit(query.limit);
+      if (data.status_counts && typeof data.status_counts === "object") setStatusCounts(data.status_counts as Record<string, number>);
+      if (typeof data.issue_count === "number") setIssueCount(data.issue_count);
     } finally {
       if (!silent) setLoadingList(false);
     }
-  }, [filterStatus, filterQ]);
+  }, []);
+
+  // 统一入口更新筛选条件：默认筛选/搜索/改每页条数时回到第 1 页；同步 ref 避免闭包读到旧条件。
+  const applyListQuery = useCallback((patch: Partial<AdminAssetListQuery>, opts?: { resetPage?: boolean; silent?: boolean }) => {
+    const cur = listQueryRef.current;
+    const next: AdminAssetListQuery = { ...cur, ...patch };
+    const filterChanged =
+      (patch.status !== undefined && patch.status !== cur.status) ||
+      (patch.category !== undefined && patch.category !== cur.category) ||
+      (patch.q !== undefined && patch.q !== cur.q) ||
+      (patch.issue !== undefined && patch.issue !== cur.issue) ||
+      (patch.limit !== undefined && patch.limit !== cur.limit);
+    if (opts?.resetPage !== false && filterChanged && patch.page === undefined) next.page = 1;
+    listQueryRef.current = next;
+    setFilterStatus(next.status);
+    setFilterCategory(next.category);
+    setFilterQ(next.q);
+    setFilterIssue(next.issue);
+    return loadList(next, opts?.silent ?? false);
+  }, [loadList]);
+
+  // 搜索输入防抖 300ms 自动查询（与程序化 applyListQuery 去重，不重复请求）。
+  useEffect(() => {
+    if (authed !== true) return;
+    if (filterQ.trim() === listQueryRef.current.q) return;
+    const timer = setTimeout(() => {
+      void applyListQuery({ q: filterQ.trim() }).catch(() => undefined);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [authed, filterQ, applyListQuery]);
+
+  // 「更多」下拉菜单打开时点击页面其他区域自动关闭。
+  useEffect(() => {
+    if (openMoreId === null) return;
+    const close = () => setOpenMoreId(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [openMoreId]);
 
   const fetchCategories = useCallback(async () => {
     const catRes = await fetch(`${API}/categories/`, { credentials: "same-origin", cache: "no-store" });
@@ -309,7 +357,7 @@ export default function AdminPage() {
       }
       setAuthed(true);
       try {
-        await loadList("", "");
+        await loadList({ ...DEFAULT_ADMIN_ASSET_QUERY });
         await fetchCategories();
         void loadPendingTakedowns();
       } catch (e) {
@@ -351,7 +399,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!authed || !hasActiveWork) return;
     const t = setTimeout(() => {
-      loadList().catch(() => undefined);
+      void loadList(listQueryRef.current, true).catch(() => undefined);
     }, 4000);
     return () => clearTimeout(t);
   }, [authed, hasActiveWork, loadList, assets]);
@@ -373,7 +421,7 @@ export default function AdminPage() {
       setCsrf("");
       setAuthed(true);
       setMsg({ type: "ok", text: "登录成功，会话有效期 12 小时。" });
-      await loadList("", "");
+      await applyListQuery({ ...DEFAULT_ADMIN_ASSET_QUERY });
       await fetchCategories();
       void loadPendingTakedowns();
     } catch (e) {
@@ -490,7 +538,6 @@ export default function AdminPage() {
           if (detail.status === "reviewed" || detail.status === "rejected") break;
         }
       }
-      await loadList("", "");
       if (detail.status === "reviewed") {
         setStepIndex(4);
         setMsg({
@@ -504,13 +551,12 @@ export default function AdminPage() {
         setSummary("");
         setSlugTouched(false);
         if (inputRef.current) inputRef.current.value = "";
-        setFilterStatus("");
-        setFilterIssue(false);
-        setFilterQ("");
-        await loadList("", "");
+        // 清空所有筛选并回到第 1 页，确保刚校验完的资源（updated_at 最新）在列表首行可见并展开详情。
+        await applyListQuery({ ...DEFAULT_ADMIN_ASSET_QUERY });
         setTab("assets");
-        openDetail(assetId);
+        void openDetail(assetId);
       } else {
+        await loadList(listQueryRef.current, true).catch(() => undefined);
         setStepFailed(true);
         setMsg({ type: "err", text: `资源 #${assetId} 校验未通过：${String(detail.preview_fail_reason ?? "超时或未知状态，请切到资源列表查看详情")}` });
       }
@@ -522,7 +568,7 @@ export default function AdminPage() {
         text: e instanceof Error ? e.message : String(e),
         conflictAsset,
       });
-      await loadList().catch(() => undefined);
+      await loadList(listQueryRef.current, true).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -588,7 +634,7 @@ export default function AdminPage() {
         setTab("upload");
         setMobileNavOpen(false);
       }
-      await loadList();
+      await loadList(listQueryRef.current, true);
       if (detailMap[row.asset_id]) await refreshDetail(row.asset_id);
     } catch (e) {
       setMsg({ type: "err", text: e instanceof Error ? e.message : String(e) });
@@ -610,18 +656,23 @@ export default function AdminPage() {
   }
 
   // slug 冲突时的一键处理：已上架→下架换包（保留当前 zip）；草稿/退回/已下架→直接重传；校验中/待审核→去列表定位
-  function runConflictPrimaryAction(ref: ExistingAssetRef) {
-    const fullRow = allAssets.find((a) => a.asset_id === ref.asset_id);
-    if (ref.status === "published" || ref.status === "unpublished") {
-      if (ref.status === "published") {
-        if (!fullRow) {
-          setFilterStatus(""); setFilterCategory(""); setFilterIssue(false); setFilterQ(ref.slug); setTab("assets");
-          void loadList("", ref.slug);
-          return;
-        }
+  async function runConflictPrimaryAction(ref: ExistingAssetRef) {
+    if (ref.status === "published") {
+      const localRow = assets.find((a) => a.asset_id === ref.asset_id);
+      let fullRow = localRow ?? null;
+      if (!fullRow) {
+        // 分页后目标资源不一定在当前页，按精确 slug 从服务端取回该资源行。
+        const res = await fetch(`${API}/assets/?slug=${encodeURIComponent(ref.slug)}&limit=1`, { credentials: "same-origin", cache: "no-store" });
+        const data = await readJson(res).catch(() => ({} as Record<string, unknown>));
+        if (res.ok) fullRow = ((data.items as AssetRow[] | undefined) ?? []).find((a) => a.slug === ref.slug) ?? null;
+      }
+      if (fullRow) {
         openReasonModal(fullRow, "unpublish", true, true);
         return;
       }
+      setTab("assets");
+      void applyListQuery({ status: "", category: "", issue: false, q: ref.slug, page: 1 });
+      return;
     }
     if (["draft", "rejected", "unpublished"].includes(ref.status)) {
       setReuploadTarget({ asset_id: ref.asset_id, slug: ref.slug });
@@ -635,13 +686,9 @@ export default function AdminPage() {
       });
       return;
     }
-    setFilterStatus("");
-    setFilterCategory("");
-    setFilterIssue(false);
-    setFilterQ(ref.slug);
     setTab("assets");
     setMobileNavOpen(false);
-    void loadList("", ref.slug).catch(() => undefined);
+    void applyListQuery({ status: "", category: "", issue: false, q: ref.slug, page: 1 }).catch(() => undefined);
     setMsg({
       type: "info",
       text: `已定位到资源 #${ref.asset_id}《${ref.title}》（当前状态：${STATUS_LABELS[ref.status] ?? ref.status}）。若正在校验请稍候；若待审核，可先「退回」或在列表操作换包。`,
@@ -649,12 +696,8 @@ export default function AdminPage() {
   }
 
   function openConflictInList(ref: ExistingAssetRef) {
-    setFilterStatus("");
-    setFilterCategory("");
-    setFilterIssue(false);
-    setFilterQ(ref.slug);
     setTab("assets");
-    void loadList("", ref.slug).catch(() => undefined);
+    void applyListQuery({ status: "", category: "", issue: false, q: ref.slug, page: 1 }).catch(() => undefined);
   }
 
   function conflictPrimaryLabel(ref: ExistingAssetRef): string {
@@ -691,7 +734,7 @@ export default function AdminPage() {
         setMsg({ type: "ok", text: `资料已保存（version ${String(data.version)}，未上架不触发队列事件）。` });
       }
       setEditState(null);
-      await loadList();
+      await loadList(listQueryRef.current, true);
       if (detailMap[row.asset_id]) await refreshDetail(row.asset_id);
     } catch (e) {
       setMsg({ type: "err", text: e instanceof Error ? e.message : String(e) });
@@ -848,19 +891,12 @@ export default function AdminPage() {
     );
   }
 
-  const statusCounts: Record<string, number> = {};
-  for (const a of allAssets) statusCounts[a.status] = (statusCounts[a.status] ?? 0) + 1;
-  const issueCount = allAssets.filter((a) => a.last_outbox && a.last_outbox.status !== "processed").length;
-  const matchesCategory = (rowCats: string[], slugFilter: string) =>
-    rowCats.some((c) => c === slugFilter || c.startsWith(`${slugFilter}/`));
-  const displayedAssets = assets.filter((a) => {
-    if (filterIssue && !(a.last_outbox && a.last_outbox.status !== "processed")) return false;
-    if (filterCategory && !matchesCategory(a.categories, filterCategory)) return false;
-    return true;
-  });
+  const allStatusTotal = Object.values(statusCounts).reduce((sum, n) => sum + n, 0);
+  const totalPages = Math.max(1, Math.ceil(assetsTotal / assetsLimit));
+  const catNameOf = (slug: string) => categories.find((c) => c.slug === slug)?.name ?? shortCategoryName(slug, slug);
   const activeNavItem = ADMIN_NAV_ITEMS.find((n) => n.id === tab) ?? ADMIN_NAV_ITEMS[0];
   const dupAsset = !reuploadTarget && slug
-    ? (remoteDup && remoteDup.slug === slug ? remoteDup.asset : (allAssets.find((a) => a.slug === slug) ?? null))
+    ? (remoteDup && remoteDup.slug === slug ? remoteDup.asset : (assets.find((a) => a.slug === slug) ?? null))
     : null;
   const filePrecheck = file
     ? !/\.zip$/i.test(file.name)
@@ -1008,29 +1044,38 @@ export default function AdminPage() {
 
         {tab === "assets" ? (
           <>
-            <div className="adm-stats">
-              <button type="button" className={`adm-stat${filterStatus === "" && !filterIssue && !filterCategory ? " active" : ""}`} onClick={() => { setFilterStatus(""); setFilterIssue(false); setFilterCategory(""); loadList("", filterQ).catch(() => undefined); }}>
-                <div className="adm-stat-num">{allAssets.length}</div>
-                <div className="adm-stat-label">全部资源</div>
-              </button>
-              {Object.entries(STATUS_LABELS).map(([k, v]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`adm-stat${filterStatus === k && !filterIssue ? " active" : ""}`}
-                  onClick={() => { setFilterStatus(k); setFilterIssue(false); loadList(k, filterQ).catch(() => undefined); }}
-                >
-                  <div className="adm-stat-num">{statusCounts[k] ?? 0}</div>
-                  <div className="adm-stat-label">{v}</div>
-                </button>
-              ))}
+            <div className="adm-status-tabs" role="group" aria-label="按状态筛选资源">
               <button
                 type="button"
-                className={`adm-stat adm-stat-danger${filterIssue ? " active" : ""}`}
-                onClick={() => { setFilterIssue((prev) => !prev); loadList().catch(() => undefined); }}
+                className={`adm-status-tab${filterStatus === "" && !filterIssue ? " active" : ""}`}
+                aria-pressed={filterStatus === "" && !filterIssue}
+                onClick={() => { void applyListQuery({ status: "", issue: false }); }}
               >
-                <div className="adm-stat-num">{issueCount}</div>
-                <div className="adm-stat-label">Outbox 待同步/异常</div>
+                全部<span className="adm-status-tab-count">{allStatusTotal}</span>
+              </button>
+              {Object.entries(STATUS_LABELS).map(([k, v]) => {
+                const active = filterStatus === k && !filterIssue;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`adm-status-tab${active ? " active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => { void applyListQuery({ status: k, issue: false }); }}
+                  >
+                    {v}<span className="adm-status-tab-count">{statusCounts[k] ?? 0}</span>
+                  </button>
+                );
+              })}
+              <div className="adm-status-tabs-spacer" />
+              <button
+                type="button"
+                className={`adm-status-issue-btn${filterIssue ? " active" : ""}`}
+                aria-pressed={filterIssue}
+                onClick={() => { void applyListQuery(filterIssue ? { issue: false } : { issue: true, status: "" }); }}
+                title="仅显示最近一条 Outbox 事件未处理完成（pending / processing / failed）的资源"
+              >
+                异常同步 {issueCount}
               </button>
             </div>
 
@@ -1038,19 +1083,10 @@ export default function AdminPage() {
               <div className="adm-bar" style={{ marginBottom: 14 }}>
                 <select
                   className="adm-select"
-                  aria-label="按状态筛选"
-                  value={filterStatus}
-                  onChange={(e) => { setFilterStatus(e.target.value); setFilterIssue(false); loadList(e.target.value, filterQ).catch((err) => setMsg({ type: "err", text: String(err) })); }}
-                >
-                  <option value="">全部状态</option>
-                  {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}（{k}）</option>)}
-                </select>
-                <select
-                  className="adm-select"
                   aria-label="按分类筛选"
                   value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                  style={{ maxWidth: 190 }}
+                  onChange={(e) => { void applyListQuery({ category: e.target.value }).catch((err) => setMsg({ type: "err", text: String(err) })); }}
+                  style={{ maxWidth: 200 }}
                 >
                   <option value="">全部分类</option>
                   {categories.filter((c) => !c.slug.includes("/")).map((p) => (
@@ -1064,28 +1100,19 @@ export default function AdminPage() {
                 </select>
                 <input
                   className="adm-input"
-                  style={{ width: 210 }}
+                  style={{ width: 240 }}
+                  aria-label="搜索资源"
                   value={filterQ}
                   onChange={(e) => setFilterQ(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") loadList(filterStatus, filterQ).catch(() => undefined); }}
-                  placeholder="搜索标题 / slug 后回车"
+                  onKeyDown={(e) => { if (e.key === "Enter") void applyListQuery({ q: filterQ.trim() }).catch(() => undefined); }}
+                  placeholder="搜索标题 / slug / #ID（自动查询）"
                 />
-                <button className="adm-btn" disabled={loadingList} onClick={() => loadList().catch((e) => setMsg({ type: "err", text: String(e) }))}>查询</button>
-                <button
-                  type="button"
-                  className={`adm-toggle-chip${filterIssue ? " active" : ""}`}
-                  aria-pressed={filterIssue}
-                  onClick={() => setFilterIssue((prev) => !prev)}
-                  title="仅显示最近一条 Outbox 事件未处理完成（pending / processing / failed）的资源"
-                >
-                  <span className="adm-toggle-dot" />仅看异常同步（{issueCount}）
-                </button>
                 <button
                   className="adm-btn"
                   disabled={loadingList}
-                  onClick={() => { setFilterStatus(""); setFilterIssue(false); setFilterCategory(""); setFilterQ(""); loadList("", "").then(() => setMsg({ type: "info", text: "列表已刷新" })).catch(() => undefined); }}
+                  onClick={() => { void applyListQuery({ ...DEFAULT_ADMIN_ASSET_QUERY }, { resetPage: false }).then(() => setMsg({ type: "info", text: "列表已重置并刷新" })).catch(() => undefined); }}
                 >
-                  {loadingList ? "刷新中…" : "重置 / 刷新"}
+                  {loadingList ? "加载中…" : "重置 / 刷新"}
                 </button>
                 <div className="adm-bar-spacer" />
                 <button className="adm-btn adm-btn-primary" onClick={() => { setReuploadTarget(null); setFile(null); setSlug(""); setSlugTouched(false); setTab("upload"); }}>+ 上传 bundle.zip</button>
@@ -1095,23 +1122,24 @@ export default function AdminPage() {
                 <table className="adm-table">
                   <thead>
                     <tr>
-                      <th style={{ minWidth: 300 }}>资源</th>
-                      <th style={{ minWidth: 110 }}>分类</th>
-                      <th style={{ minWidth: 115 }}>状态 / 预览</th>
-                      <th style={{ minWidth: 165 }}>缓存同步 (Outbox)</th>
+                      <th style={{ minWidth: 290 }}>资源（点行展开详情）</th>
+                      <th style={{ minWidth: 100 }}>分类</th>
+                      <th style={{ minWidth: 110 }}>状态 / 预览</th>
+                      <th style={{ minWidth: 150 }}>缓存同步 (Outbox)</th>
                       <th style={{ width: 96 }}>更新时间</th>
-                      <th style={{ minWidth: 210 }}>操作</th>
+                      <th style={{ minWidth: 200 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {displayedAssets.length === 0 && (
+                    {assets.length === 0 && (
                       <tr><td colSpan={6} className="adm-muted" style={{ padding: 32, textAlign: "center" }}>{loadingList ? "加载中…" : "暂无符合条件的资源"}</td></tr>
                     )}
-                    {displayedAssets.map((row) => {
+                    {assets.map((row) => {
                       const expanded = Object.prototype.hasOwnProperty.call(detailMap, row.asset_id);
+                      const hasMoreActions = row.status === "published" || ["reviewed", "draft", "uploaded"].includes(row.status);
                       return (
                         <Fragment key={row.asset_id}>
-                          <tr className="adm-row">
+                          <tr className={`adm-row${expanded ? " adm-row-open" : ""}`} onClick={() => void toggleDetail(row.asset_id)}>
                             <td>
                               <div className="adm-asset-cell">
                                 {row.thumb_url ? (
@@ -1130,7 +1158,7 @@ export default function AdminPage() {
                                     {row.status === "published" && (
                                       <>
                                         <span>·</span>
-                                        <a href={`/assets/${row.slug}/`} target="_blank" rel="noreferrer">查看前台 ↗</a>
+                                        <a href={`/assets/${row.slug}/`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>查看前台 ↗</a>
                                       </>
                                     )}
                                   </div>
@@ -1139,38 +1167,34 @@ export default function AdminPage() {
                             </td>
                             <td>
                               <div className="adm-chips">
-                                {row.categories.map((c) => <span key={c} className="adm-chip" title={c}>{c}</span>)}
+                                {row.categories.map((c) => <span key={c} className="adm-chip" title={c}>{catNameOf(c)}</span>)}
                                 {row.categories.length === 0 && <span className="adm-muted">-</span>}
                               </div>
                             </td>
                             <td>
                               <span className={`adm-badge adm-b-${row.status}`}>{STATUS_LABELS[row.status] ?? row.status}</span>
-                              <div className="adm-muted" style={{ marginTop: 3 }}>{row.preview_status}</div>
-                              {row.preview_fail_reason && <div className="adm-err-text" title={row.preview_fail_reason}>{row.preview_fail_reason}</div>}
+                              <div className="adm-muted" style={{ marginTop: 3 }}>预览 {row.preview_status}</div>
+                              {row.preview_fail_reason && <div className="adm-err-oneline" title={row.preview_fail_reason}>{row.preview_fail_reason}</div>}
                             </td>
                             <td>{renderOutboxCell(row)}</td>
                             <td className="adm-muted" title={row.updated_at}>{formatTime(row.updated_at)}</td>
-                            <td>
-                              <div className="adm-actions">
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <div className="adm-actions" style={{ maxWidth: 240 }}>
                                 {row.status === "reviewed" && (
-                                  <button className="adm-btn adm-btn-primary adm-btn-sm" disabled={busy} onClick={() => runPublishLike(row, "publish")}>发布</button>
+                                  <button className="adm-btn adm-btn-primary adm-btn-sm" disabled={busy} onClick={() => void runPublishLike(row, "publish")}>发布</button>
                                 )}
                                 {row.status === "published" && (
-                                  <>
-                                    <button className="adm-btn adm-btn-sm" disabled={busy} onClick={() => runPublishLike(row, "publish")} title="重发 ASSET_UPDATED 事件，刷新缓存与 sitemap">重同步</button>
-                                    <button
-                                      className="adm-btn adm-btn-warn adm-btn-sm"
-                                      disabled={busy}
-                                      onClick={() => openReasonModal(row, "unpublish", true)}
-                                      title="先下架当前线上版本并跳转上传页绑定该资源重传，新包发布后才重新上架"
-                                    >
-                                      下架并换包
-                                    </button>
-                                    <button className="adm-btn adm-btn-danger adm-btn-sm" disabled={busy} onClick={() => openReasonModal(row, "unpublish")}>下架</button>
-                                  </>
+                                  <button
+                                    className="adm-btn adm-btn-sm"
+                                    disabled={busy}
+                                    onClick={() => openReasonModal(row, "unpublish", true)}
+                                    title="下架当前版本并跳转上传页绑定重传（原「下架并换包」）"
+                                  >
+                                    换包
+                                  </button>
                                 )}
                                 {row.status === "unpublished" && (
-                                  <button className="adm-btn adm-btn-primary adm-btn-sm" disabled={busy} onClick={() => runPublishLike(row, "publish")}>重新上架</button>
+                                  <button className="adm-btn adm-btn-primary adm-btn-sm" disabled={busy} onClick={() => void runPublishLike(row, "publish")}>重新上架</button>
                                 )}
                                 {["draft", "rejected", "unpublished"].includes(row.status) && (
                                   <button
@@ -1187,10 +1211,31 @@ export default function AdminPage() {
                                 >
                                   编辑
                                 </button>
-                                {["reviewed", "draft", "uploaded"].includes(row.status) && (
-                                  <button className="adm-btn adm-btn-sm" disabled={busy} onClick={() => openReasonModal(row, "reject")}>退回</button>
+                                <button className="adm-btn adm-btn-sm" onClick={() => void toggleDetail(row.asset_id)}>{expanded ? "收起" : "详情"}</button>
+                                {hasMoreActions && (
+                                  <div className="adm-more-wrap">
+                                    <button
+                                      type="button"
+                                      className="adm-btn adm-btn-sm"
+                                      aria-label={`更多操作 #${row.asset_id}`}
+                                      aria-expanded={openMoreId === row.asset_id}
+                                      onClick={(e) => { e.stopPropagation(); setOpenMoreId(openMoreId === row.asset_id ? null : row.asset_id); }}
+                                    >更多 ▾</button>
+                                    {openMoreId === row.asset_id && (
+                                      <div className="adm-more-menu" role="menu">
+                                        {row.status === "published" && (
+                                          <>
+                                            <button type="button" role="menuitem" className="adm-more-item" disabled={busy} onClick={() => { setOpenMoreId(null); void runPublishLike(row, "publish"); }}>重同步缓存</button>
+                                            <button type="button" role="menuitem" className="adm-more-item danger" disabled={busy} onClick={() => { setOpenMoreId(null); openReasonModal(row, "unpublish"); }}>下架资源</button>
+                                          </>
+                                        )}
+                                        {["reviewed", "draft", "uploaded"].includes(row.status) && (
+                                          <button type="button" role="menuitem" className="adm-more-item danger" disabled={busy} onClick={() => { setOpenMoreId(null); openReasonModal(row, "reject"); }}>退回资源</button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
-                                <button className="adm-btn adm-btn-sm" onClick={() => toggleDetail(row.asset_id)}>{expanded ? "收起" : "详情"}</button>
                               </div>
                             </td>
                           </tr>
@@ -1204,6 +1249,53 @@ export default function AdminPage() {
                     })}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="adm-pagination" aria-label="资源列表分页">
+                <div>共 <strong>{assetsTotal}</strong> 条 · 第 {assetsPage} / {totalPages} 页</div>
+                <div className="adm-page-controls">
+                  <label>
+                    每页
+                    <select
+                      aria-label="每页条数"
+                      value={assetsLimit}
+                      onChange={(e) => { void applyListQuery({ limit: Number(e.target.value), page: 1 }); }}
+                    >
+                      <option value={20}>20</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn-sm"
+                    aria-label="上一页"
+                    disabled={assetsPage <= 1 || loadingList}
+                    onClick={() => { void applyListQuery({ page: assetsPage - 1 }, { resetPage: false }); }}
+                  >上一页</button>
+                  {adminPaginationWindow(assetsPage, totalPages).map((p, idx) =>
+                    p === "ellipsis" ? (
+                      <span key={`ellipsis-${idx}`} className="adm-page-ellipsis">…</span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`adm-page-num${p === assetsPage ? " active" : ""}`}
+                        aria-current={p === assetsPage ? "page" : undefined}
+                        aria-label={`第 ${p} 页`}
+                        disabled={loadingList}
+                        onClick={() => { if (p !== assetsPage) void applyListQuery({ page: p }, { resetPage: false }); }}
+                      >{p}</button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn-sm"
+                    aria-label="下一页"
+                    disabled={assetsPage >= totalPages || loadingList}
+                    onClick={() => { void applyListQuery({ page: assetsPage + 1 }, { resetPage: false }); }}
+                  >下一页</button>
+                </div>
               </div>
             </div>
           </>
@@ -1442,7 +1534,7 @@ export default function AdminPage() {
         ) : tab === "takedowns" ? (
           <TakedownsPanel
             onAssetsChanged={() => {
-              void loadList(filterStatus, filterQ, true);
+              void loadList(listQueryRef.current, true);
               void loadPendingTakedowns();
             }}
           />
@@ -1451,9 +1543,8 @@ export default function AdminPage() {
             categories={categories}
             onRefresh={fetchCategories}
             onViewAssets={(slug) => {
-              setFilterCategory(slug);
-              setFilterIssue(false);
-              setFilterStatus("");
+              // 从分类管理跳转时显式清空状态/关键词/异常条件并回到第 1 页，避免叠加旧筛选导致空列表。
+              void applyListQuery({ status: "", category: slug, q: "", issue: false, page: 1 }).catch(() => undefined);
               switchTab("assets");
             }}
             onNotify={(m) => setMsg(m)}

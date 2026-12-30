@@ -1,9 +1,11 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { authorizeAdmin } from "@/lib/admin-auth";
 import { apiError, apiOk, withApiErrorBoundary } from "@/lib/http";
 import { prisma, toJsonId } from "@/lib/prisma";
 import { toAssetKind } from "@/lib/kinds";
 import { publicAssetUrl } from "@/lib/env";
+import { buildAdminAssetBaseWhere, parseAdminAssetQuery } from "@/lib/admin-asset-query";
 
 // 提取列表小缩略图（sheets[0]），与前台 AssetCard 取图规则一致。
 function thumbUrlOf(preview: { sheets: unknown } | null): string | null {
@@ -28,30 +30,49 @@ const createSchema = z.object({
   license_statement: z.string().min(1),
 });
 
-const STATUS_VALUES = ["draft", "uploaded", "validating", "reviewed", "published", "rejected", "unpublished"];
-
 // 资源列表：供 /admin 网页后台使用（IP 白名单 + 令牌/会话 Cookie 鉴权）。
+// 支持 status / category(含子树) / q(标题、slug、#ID 或纯数字 ID) / issue=1(最新 Outbox 未处理完) / slug(精确查重) 与 page/limit 服务端分页。
 export const GET = withApiErrorBoundary(async (request: Request) => {
   const denied = authorizeAdmin(request);
   if (denied) return denied;
 
   const url = new URL(request.url);
-  const status = url.searchParams.get("status") ?? "";
-  const exactSlug = url.searchParams.get("slug")?.trim() ?? "";
-  const q = url.searchParams.get("q")?.trim() ?? "";
-  const take = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+  const parsed = parseAdminAssetQuery(url.searchParams);
 
-  const items = await prisma.asset.findMany({
-    where: {
-      ...(STATUS_VALUES.includes(status) ? { status } : {}),
-      ...(exactSlug ? { slug: exactSlug } : {}),
-      ...(q ? { OR: [{ title: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] } : {}),
-    },
-    orderBy: { updatedAt: "desc" },
+  // 全局各状态计数（一次 GROUP BY）与最新 Outbox 异常资源 ID 集合，状态 Tab 徽标不受当前筛选影响。
+  const [statusGroups, issueRows] = await Promise.all([
+    prisma.asset.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.$queryRaw<Array<{ asset_id: bigint }>>`
+      SELECT o.asset_id FROM asset_publish_outbox o
+      INNER JOIN (
+        SELECT asset_id, MAX(id) AS max_id FROM asset_publish_outbox GROUP BY asset_id
+      ) latest ON latest.max_id = o.id
+      WHERE o.status <> 'processed'
+    `,
+  ]);
+  const statusCounts: Record<string, number> = {};
+  for (const g of statusGroups) statusCounts[g.status] = g._count._all;
+  const issueIds = issueRows.map((r) => r.asset_id);
+
+  const baseWhere = buildAdminAssetBaseWhere(parsed);
+  const andClauses: Prisma.AssetWhereInput[] = baseWhere.AND ? (baseWhere.AND as Prisma.AssetWhereInput[]) : [];
+  if (parsed.issue) andClauses.push({ id: { in: issueIds } });
+  const where: Prisma.AssetWhereInput = andClauses.length > 0 ? { AND: andClauses } : {};
+
+  const total = parsed.issue && issueIds.length === 0 ? 0 : await prisma.asset.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / parsed.limit));
+  const page = Math.min(parsed.page, totalPages);
+  const take = parsed.limit;
+  const skip = (page - 1) * take;
+
+  const items = total === 0 ? [] : await prisma.asset.findMany({
+    where,
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     take,
+    skip,
     include: {
       categories: { include: { category: true } },
-      files: true,
+      files: { select: { format: true } },
       preview: { select: { sheets: true } },
       outboxEvents: {
         orderBy: { id: "desc" },
@@ -92,6 +113,12 @@ export const GET = withApiErrorBoundary(async (request: Request) => {
         created_at: a.createdAt,
       };
     }),
+    total,
+    page,
+    limit: take,
+    total_pages: totalPages,
+    status_counts: statusCounts,
+    issue_count: issueIds.length,
   });
 
 });

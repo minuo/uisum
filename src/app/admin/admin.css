@@ -259,3 +259,41 @@
   .adm-actions { max-width: none; flex-wrap: wrap; }
   .adm-msg-wrap { top: 62px; }
 }
+
+/* v1.13 资源列表：状态 Tab 条、分页栏、更多菜单与行内收敛 */
+.adm-status-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.adm-status-tab { appearance: none; border: 1px solid #e2e8f0; background: #fff; color: #475569; border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; gap: 6px; transition: all .12s; }
+.adm-status-tab:hover { border-color: #94a3b8; color: #0f172a; }
+.adm-status-tab.active { background: #0f172a; border-color: #0f172a; color: #fff; }
+.adm-status-tab-count { font-size: 11.5px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: #f1f5f9; color: #475569; min-width: 20px; text-align: center; }
+.adm-status-tab.active .adm-status-tab-count { background: rgba(255,255,255,.18); color: #fff; }
+.adm-status-tabs-spacer { flex: 1; }
+.adm-status-issue-btn { appearance: none; border: 1px solid #fecaca; background: #fff5f5; color: #b91c1c; border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.adm-status-issue-btn.active { background: #dc2626; border-color: #dc2626; color: #fff; }
+
+.adm-table tr.adm-row { cursor: pointer; }
+.adm-row-open { background: #f0fdf4; }
+.adm-table tbody tr.adm-row.adm-row-open:hover td { background: #ecfdf3; }
+.adm-err-oneline { color: #dc2626; font-size: 11.5px; margin-top: 4px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-more-wrap { position: relative; display: inline-block; }
+.adm-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 138px; background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; box-shadow: 0 10px 26px rgba(15,23,42,.12); padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+.adm-more-item { appearance: none; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; color: #334155; cursor: pointer; font-family: inherit; white-space: nowrap; }
+.adm-more-item:hover:not(:disabled) { background: #f1f5f9; color: #0f172a; }
+.adm-more-item.danger { color: #dc2626; }
+.adm-more-item.danger:hover:not(:disabled) { background: #fef2f2; color: #b91c1c; }
+.adm-more-item:disabled { opacity: .5; cursor: not-allowed; }
+
+.adm-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #f1f5f9; font-size: 12.5px; color: #64748b; }
+.adm-page-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.adm-page-controls select { height: 30px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; padding: 0 6px; font-size: 12.5px; color: #334155; margin-left: 4px; }
+.adm-page-num { min-width: 30px; height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid #e2e8f0; background: #fff; color: #475569; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+.adm-page-num.active { background: #0f172a; border-color: #0f172a; color: #fff; cursor: default; }
+.adm-page-num:disabled { opacity: .55; cursor: not-allowed; }
+.adm-page-ellipsis { color: #94a3b8; padding: 0 2px; }
+
+.adm-cat-add-root-btn { white-space: nowrap; }
+.adm-cat-sub-entry { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: #f8fafc; border: 1px dashed #e2e8f0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: #475569; }
+.adm-cat-breadcrumb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; margin-bottom: 4px; }
+.adm-link-btn { appearance: none; border: 0; background: transparent; color: #009438; font-weight: 600; cursor: pointer; padding: 0; font-size: inherit; font-family: inherit; }
+.adm-link-btn:hover { text-decoration: underline; }
+input[aria-label="新建分类父级"][readonly] { background: #f8fafc; color: #334155; font-weight: 600; }

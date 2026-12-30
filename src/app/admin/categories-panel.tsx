@@ -46,23 +46,25 @@ async function mutateCategory(url: string, method: "POST" | "PATCH" | "DELETE", 
   return data;
 }
 
+// 新建表单：父级完全由触发入口决定并只读展示，不提供父级下拉框，避免「看着二级分类却把子类建到别处」。
 function CreateCategoryForm({
-  roots,
+  parent,
+  onCancel,
   onCreated,
   onNotify,
 }: {
-  roots: AdminCategory[];
+  parent: AdminCategory | null;
+  onCancel: () => void;
   onCreated: (createdId: number | null) => Promise<void>;
   onNotify: (msg: Notice) => void;
 }) {
-  const [parentId, setParentId] = useState("");
   const [segment, setSegment] = useState("");
   const [name, setName] = useState("");
   const [isVisible, setIsVisible] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const cleanSegment = segment.trim().replace(/^\/+|\/+$/g, "");
-  const previewSlug = cleanSegment ? (parentId ? `${roots.find((r) => String(r.id) === parentId)?.slug ?? ""}/${cleanSegment}` : cleanSegment) : "";
+  const previewSlug = cleanSegment ? (parent ? `${parent.slug}/${cleanSegment}` : cleanSegment) : "";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -72,13 +74,11 @@ function CreateCategoryForm({
       const data = await mutateCategory("/api/admin/categories/", "POST", {
         name: name.trim(),
         slug: segment.trim(),
-        parent_id: parentId ? Number(parentId) : null,
+        parent_id: parent ? parent.id : null,
         is_visible: isVisible,
       });
       const fullSlug = String(data.created_slug ?? "");
       await onCreated(typeof data.created_id === "number" ? data.created_id : null);
-      setSegment("");
-      setName("");
       onNotify({ type: "ok", text: `已创建分类「${name.trim()}」（slug: ${fullSlug}）。meta.json 的 classification.categories 可直接使用该 slug。` });
     } catch (err) {
       onNotify({ type: "err", text: err instanceof Error ? err.message : String(err) });
@@ -88,23 +88,23 @@ function CreateCategoryForm({
   }
 
   return (
-    <div className="adm-card">
+    <div className="adm-card" data-testid="create-category-panel">
       <div className="adm-card-head">
         <div>
-          <h2>新建分类</h2>
-          <p className="adm-card-sub">最多两层；二级 slug 只填末段，自动拼接父级前缀，默认排在同级末尾。</p>
+          <h2>{parent ? `新建二级分类（在「${parent.name}」下）` : "新建一级分类"}</h2>
+          <p className="adm-card-sub">
+            {parent
+              ? "最多两层；slug 只填末段，自动拼接父级前缀并排在同级末尾。"
+              : "一级分类作为顶层目录，后续可在其下继续添加二级分类。"}
+          </p>
         </div>
+        <button type="button" className="adm-btn adm-btn-sm" aria-label="取消新建分类" onClick={onCancel}>← 返回编辑</button>
       </div>
       <form aria-label="新建分类表单" onSubmit={submit}>
         <div className="adm-grid2">
           <div className="adm-field">
-            <label>父级分类<span className="adm-hint">留空则创建一级分类</span></label>
-            <select aria-label="新建分类父级" value={parentId} onChange={(e) => setParentId(e.target.value)}>
-              <option value="">（作为一级分类）</option>
-              {roots.map((r) => (
-                <option key={r.id} value={String(r.id)}>{r.name}（{r.slug}）</option>
-              ))}
-            </select>
+            <label>父级分类（已锁定）<span className="adm-hint">由左侧入口决定，不可在此切换</span></label>
+            <input readOnly value={parent ? `${parent.name}（${parent.slug}）` : "（作为一级分类）"} aria-label="新建分类父级" />
           </div>
           <div className="adm-field">
             <label>slug 段<span className="adm-hint">小写字母/数字/连字符</span></label>
@@ -115,6 +115,7 @@ function CreateCategoryForm({
               placeholder="如 pumps 或 globe-valves"
               maxLength={48}
               required
+              autoFocus
             />
           </div>
         </div>
@@ -124,7 +125,7 @@ function CreateCategoryForm({
             aria-label="新分类名称"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="如 泵与泵组"
+            placeholder={parent ? "如 截止阀" : "如 泵与泵组"}
             maxLength={40}
             required
           />
@@ -137,8 +138,9 @@ function CreateCategoryForm({
           <input type="checkbox" checked={isVisible} onChange={(e) => setIsVisible(e.target.checked)} aria-label="新建后在前台展示" />
           <span>立即在前台侧栏与分类胶囊中展示（未勾选则先隐藏，等有资源后再开启）</span>
         </label>
-        <div style={{ marginTop: 14 }}>
+        <div style={{ marginTop: 14, display: "flex", gap: 8 }}>
           <button type="submit" className="adm-btn adm-btn-primary" disabled={busy}>{busy ? "提交中…" : "新建分类"}</button>
+          <button type="button" className="adm-btn" disabled={busy} onClick={onCancel}>取消</button>
         </div>
       </form>
     </div>
@@ -147,18 +149,22 @@ function CreateCategoryForm({
 
 function EditCategoryForm({
   selected,
+  parentCategory,
   childCount,
   onSaved,
   onNotify,
   onViewAssets,
   onSelectAfterChange,
+  onCreateChild,
 }: {
   selected: AdminCategory;
+  parentCategory: AdminCategory | null;
   childCount: number;
   onSaved: () => Promise<void>;
   onNotify: (msg: Notice) => void;
   onViewAssets: (slug: string) => void;
   onSelectAfterChange: (id: number | null) => void;
+  onCreateChild: (parent: AdminCategory) => void;
 }) {
   const [name, setName] = useState(selected.name);
   const [isVisible, setIsVisible] = useState(selected.is_visible);
@@ -188,10 +194,20 @@ function EditCategoryForm({
     <div className="adm-card" aria-label="编辑分类面板">
       <div className="adm-card-head">
         <div>
+          {selected.depth === 2 && parentCategory && (
+            <div className="adm-cat-breadcrumb" aria-label="所属分类层级">
+              <span>所属一级分类：</span>
+              <button type="button" className="adm-link-btn" aria-label={`返回父分类${parentCategory.name}`} onClick={() => onSelectAfterChange(parentCategory.id)}>
+                {parentCategory.name}
+              </button>
+              <span>/</span>
+              <span>{selected.name}</span>
+            </div>
+          )}
           <h2>编辑：{selected.name}</h2>
           <p className="adm-card-sub">slug 与父级归属创建后锁定；资源挂载以 meta.json 为准，此处不改动资源归属。</p>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {selected.is_visible
             ? <span className="adm-badge adm-b-published">前台展示中</span>
             : <span className="adm-badge adm-b-draft">导航已隐藏</span>}
@@ -234,6 +250,18 @@ function EditCategoryForm({
           <a className="adm-btn" href={`/categories/${selected.slug}/`} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>前台预览 ↗</a>
         </div>
       </form>
+
+      {selected.depth === 1 && (
+        <div className="adm-cat-sub-entry">
+          <span>分类最多两层，二级分类在下方管理：</span>
+          <button
+            type="button"
+            className="adm-btn adm-btn-sm"
+            aria-label={`在编辑面板中为${selected.name}新建二级分类`}
+            onClick={() => onCreateChild(selected)}
+          >+ 新建二级分类</button>
+        </div>
+      )}
 
       <div className="adm-cat-danger-zone">
         <div className="adm-cat-move-row">
@@ -302,6 +330,8 @@ function EditCategoryForm({
 export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify }: Props) {
   const roots = useMemo(() => categories.filter((c) => c.parent_id === null), [categories]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // undefined = 非新建态；null = 新建一级；AdminCategory = 在该一级分类下新建二级
+  const [creatingParent, setCreatingParent] = useState<AdminCategory | null | undefined>(undefined);
 
   useEffect(() => {
     if (selectedId !== null && categories.some((c) => c.id === selectedId)) return;
@@ -309,7 +339,13 @@ export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify 
   }, [categories, roots, selectedId]);
 
   const selected = categories.find((c) => c.id === selectedId) ?? null;
+  const parentCategory = selected?.parent_id ? (categories.find((c) => c.id === selected.parent_id) ?? null) : null;
   const childCount = selected ? categories.filter((c) => c.parent_id === selected.id).length : 0;
+
+  function selectNode(id: number) {
+    setCreatingParent(undefined);
+    setSelectedId(id);
+  }
 
   return (
     <div className="adm-cat-panel">
@@ -318,7 +354,7 @@ export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify 
           <div>
             <h2>分类管理（最多 2 层）</h2>
             <p className="adm-card-sub">
-              计数由后端 SQL 实时去重统计（父级显示子树去重，子级显示直接挂载）。分类 slug 用于 <code>meta.json</code> 的 <code>classification.categories</code>；为避免旧链接 404 与换包校验失败，slug 与父级创建后锁定。
+              计数由后端 SQL 实时去重统计（父级显示子树去重，子级显示直接挂载）。点击左侧分类在右侧编辑；新建一级用顶部「+ 新建一级分类」，新建二级用对应一级分类行的「+ 子类」。
             </p>
           </div>
           <button type="button" className="adm-btn adm-btn-sm" onClick={() => void onRefresh()}>刷新分类</button>
@@ -329,22 +365,30 @@ export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify 
         <div className="adm-card" aria-label="分类树列表">
           <div className="adm-card-head">
             <h2>分类树</h2>
-            <span className="adm-hint">共 {categories.length} 个节点</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="adm-hint">共 {categories.length} 个节点</span>
+              <button
+                type="button"
+                className="adm-btn adm-btn-sm adm-btn-primary"
+                aria-label="新建一级分类"
+                onClick={() => setCreatingParent(null)}
+              >+ 新建一级分类</button>
+            </div>
           </div>
           {roots.length === 0 ? (
-            <p className="adm-muted">暂无分类，可在右侧新建一级分类。</p>
+            <p className="adm-muted">暂无分类，可点上方「+ 新建一级分类」创建。</p>
           ) : (
             <div className="adm-cat-tree">
               {roots.map((root) => {
                 const children = categories.filter((c) => c.parent_id === root.id);
                 return (
                   <div key={root.id} className="adm-cat-group">
-                    <div className={`adm-cat-row${selectedId === root.id ? " active" : ""}`}>
+                    <div className={`adm-cat-row${selectedId === root.id && creatingParent === undefined ? " active" : ""}`}>
                       <button
                         type="button"
                         className="adm-cat-select-btn"
-                        aria-pressed={selectedId === root.id}
-                        onClick={() => setSelectedId(root.id)}
+                        aria-pressed={selectedId === root.id && creatingParent === undefined}
+                        onClick={() => selectNode(root.id)}
                       >
                         <span className="adm-cat-row-title">
                           <strong>▾ {root.name}</strong>
@@ -353,17 +397,24 @@ export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify 
                         <span className="adm-cat-row-meta">{root.slug}</span>
                         <span className="adm-cat-row-count">子树已上架 {root.subtree_published_count} · 共 {root.subtree_asset_count}</span>
                       </button>
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-sm"
+                        aria-label={`在${root.name}下新建二级分类`}
+                        title={`在「${root.name}」下新建二级分类`}
+                        onClick={() => setCreatingParent(root)}
+                      >+ 子类</button>
                       <button type="button" className="adm-btn adm-btn-sm" onClick={() => onViewAssets(root.slug)}>资源</button>
                     </div>
                     {children.length > 0 && (
                       <div className="adm-cat-children">
                         {children.map((ch) => (
-                          <div key={ch.id} className={`adm-cat-row child${selectedId === ch.id ? " active" : ""}`}>
+                          <div key={ch.id} className={`adm-cat-row child${selectedId === ch.id && creatingParent === undefined ? " active" : ""}`}>
                             <button
                               type="button"
                               className="adm-cat-select-btn"
-                              aria-pressed={selectedId === ch.id}
-                              onClick={() => setSelectedId(ch.id)}
+                              aria-pressed={selectedId === ch.id && creatingParent === undefined}
+                              onClick={() => selectNode(ch.id)}
                             >
                               <span className="adm-cat-row-title">
                                 <span style={{ color: "#94a3b8" }}>└</span>
@@ -386,26 +437,32 @@ export function CategoriesPanel({ categories, onRefresh, onViewAssets, onNotify 
         </div>
 
         <div>
-          <CreateCategoryForm
-            roots={roots}
-            onNotify={onNotify}
-            onCreated={async (createdId) => {
-              await onRefresh();
-              if (createdId !== null) setSelectedId(createdId);
-            }}
-          />
-          {selected ? (
+          {creatingParent !== undefined ? (
+            <CreateCategoryForm
+              key={creatingParent ? `child-${creatingParent.id}` : "root"}
+              parent={creatingParent}
+              onNotify={onNotify}
+              onCancel={() => setCreatingParent(undefined)}
+              onCreated={async (createdId) => {
+                await onRefresh();
+                setCreatingParent(undefined);
+                if (createdId !== null) setSelectedId(createdId);
+              }}
+            />
+          ) : selected ? (
             <EditCategoryForm
               key={selected.id}
               selected={selected}
+              parentCategory={parentCategory}
               childCount={childCount}
               onSaved={onRefresh}
               onNotify={onNotify}
               onViewAssets={onViewAssets}
               onSelectAfterChange={setSelectedId}
+              onCreateChild={(p) => setCreatingParent(p)}
             />
           ) : (
-            <div className="adm-card"><p className="adm-muted">在左侧选择一个分类进行编辑。</p></div>
+            <div className="adm-card"><p className="adm-muted">在左侧选择一个分类进行编辑，或点击「+ 新建一级分类」。</p></div>
           )}
         </div>
       </div>

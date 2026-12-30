@@ -653,6 +653,54 @@ async function main() {
     assertEqual(missingCatCreate.status, 400, "category_slugs 含不存在分类时预检返回 400 而非静默忽略");
     assertEqual(await prisma.asset.count({ where: { slug: badCatSlug } }), 0, "分类预检失败在写库前拦截，不产生孤儿草稿记录");
 
+    // ⑥-e 后台资源列表：服务端分页、SQL 计数、分类子树/异常/ID 筛选同口径
+    const listApiJson = async (qs: string) => {
+      const res = await fetchRaw(`/api/admin/assets/${qs}`, { headers: adminHeaders(false) });
+      assertEqual(res.status, 200, `资源列表查询 ${qs} 返回 200`);
+      return res.json() as Promise<{
+        items: Array<{ asset_id: number; slug: string; status: string; categories: string[]; last_outbox: { status: string } | null }>;
+        total: number; page: number; limit: number; status_counts: Record<string, number>; issue_count: number;
+      }>;
+    };
+    const p1 = await listApiJson("?limit=5&page=1");
+    const p2 = await listApiJson("?limit=5&page=2");
+    const realAssetCount = await prisma.asset.count();
+    assertEqual(p1.limit, 5, "资源列表 limit=5 生效");
+    assertEqual(p1.total, realAssetCount, "资源列表 total 返回真实 SQL 总数而非当前页条数");
+    assertEqual(p1.items.length, Math.min(5, realAssetCount), "第 1 页返回条数符合 limit 截断");
+    assert(
+      p1.items.every((a) => !p2.items.some((b) => b.asset_id === a.asset_id)),
+      "第 1 页与第 2 页资源 ID 无交集（分页稳定不重复）",
+    );
+    const statusSum = Object.values(p1.status_counts).reduce((s, n) => s + n, 0);
+    assertEqual(statusSum, realAssetCount, "status_counts 各状态之和等于全站资源总数（不受分页限制）");
+    assertEqual(p1.status_counts.published ?? 0, await prisma.asset.count({ where: { status: "published" } }), "status_counts.published 与数据库已上架数一致");
+
+    const idSearch = await listApiJson(`?q=%23${createDraftJson.asset_id}&limit=5`);
+    assertEqual(idSearch.total, 1, "搜索 #ID 精确命中单条资源（# 转义后由后端识别为 ID）");
+    assertEqual(idSearch.items[0]?.asset_id, Number(createDraftJson.asset_id), "按 #ID 搜索返回的正是该草稿");
+
+    const draftQ = await listApiJson(`?status=draft&q=${encodeURIComponent(dupSlug)}&limit=5`);
+    assertEqual(draftQ.total, 1, "status 与 q 组合筛选仅命中该草稿");
+
+    const parentCatRes = await listApiJson("?category=mechanical&limit=200");
+    assert(parentCatRes.items.length > 0, "父分类 category=mechanical 子树筛选返回资源");
+    assert(
+      parentCatRes.items.every((a) => a.categories.some((c) => c === "mechanical" || c.startsWith("mechanical/"))),
+      "父分类子树筛选结果全部挂载在 mechanical 或其子分类下",
+    );
+    const mechPrefixBleed = await listApiJson("?category=mech&limit=200");
+    assertEqual(mechPrefixBleed.total, 0, "分类前缀筛选不会误匹配 mech 之类非完整段前缀");
+
+    const issueRes = await listApiJson("?issue=1&limit=200");
+    assertEqual(issueRes.total, issueRes.issue_count, "issue=1 筛选 total 与全局 issue_count 同口径");
+    assert(
+      issueRes.items.every((a) => a.last_outbox !== null && a.last_outbox.status !== "processed"),
+      "issue=1 返回的每条资源最新 Outbox 事件均非 processed",
+    );
+    const outOfRangePage = await listApiJson("?limit=200&page=99999");
+    assert(outOfRangePage.page >= 1 && outOfRangePage.items.length > 0, "超出末页的 page 自动收敛到最后有效页而非空白页");
+
     await redis.set("go:channel:verify-ok", JSON.stringify({ target_url_template: "https://example.com/product?aff={tag}", partner_tag: "uisum-ref" }));
     goKeysToDelete.push("go:channel:verify-ok");
     const goOk = await fetchRaw("/go/verify-ok/");
