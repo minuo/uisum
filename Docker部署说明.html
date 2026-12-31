@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UISUM Docker 全栈部署说明（一页版）· v1.22</title>
+<style>
+  :root {
+    --brand: #00ae42;
+    --brand-dark: #009639;
+    --brand-soft: #e8f8ee;
+    --ink: #18191c;
+    --muted: #5c6270;
+    --line: #e5e7eb;
+    --soft: #f6f8fa;
+    --warn-bg: #fff7ed;
+    --warn-line: #fdba74;
+    --code-bg: #14181f;
+    --code-fg: #e6edf3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #eef1f5;
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 1320px;
+    margin: 20px auto;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 6px 28px rgba(24, 25, 28, .06);
+    overflow: hidden;
+  }
+  header {
+    background: linear-gradient(120deg, #062e17 0%, #0b5a2b 60%, #0e7c3a 100%);
+    color: #fff;
+    padding: 18px 26px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: .5px; font-weight: 700; }
+  header .sub { margin-top: 4px; color: #cdeed9; font-size: 12.5px; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .badge {
+    background: rgba(255,255,255,.13);
+    border: 1px solid rgba(255,255,255,.22);
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    color: #eafff0;
+  }
+  .links { display: flex; gap: 10px; flex-wrap: wrap; }
+  .links a {
+    background: #fff;
+    color: #0b5a2b;
+    font-weight: 700;
+    text-decoration: none;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .links a.secondary { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); }
+
+  main { padding: 16px 22px 12px; }
+  .grid { display: grid; gap: 14px; margin-bottom: 14px; }
+  .g2 { grid-template-columns: 1.05fr 1fr; }
+  .g2b { grid-template-columns: 1fr 1.08fr; }
+  .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+  .card-h {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--soft); border-bottom: 1px solid var(--line);
+    padding: 8px 14px; font-weight: 700; font-size: 13.5px;
+  }
+  .card-h .tag { font-size: 11px; font-weight: 600; color: var(--brand-dark); background: var(--brand-soft); padding: 1px 8px; border-radius: 999px; }
+  .card-b { padding: 10px 14px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; background: #fbfcfd; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+  td code { background: #f1f3f5; padding: 1px 4px; border-radius: 4px; color: #1f2937; }
+
+  .arch-wrap { display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 8px; }
+  .note { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  .note strong { color: var(--ink); }
+
+  .cmd { position: relative; background: var(--code-bg); color: var(--code-fg); border-radius: 8px; margin-bottom: 8px; }
+  .cmd:last-child { margin-bottom: 0; }
+  .cmd-label { padding: 5px 12px 0; font-size: 11px; color: #9fb3c8; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .cmd pre { margin: 0; padding: 6px 44px 9px 12px; font-size: 11.5px; line-height: 1.55; overflow-x: auto; white-space: pre; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .cmd .cm { color: #8b98a9; }
+  .copy-btn {
+    border: 1px solid #38414f; background: #232a35; color: #cbd5e1;
+    font-size: 10.5px; padding: 1px 7px; border-radius: 5px; cursor: pointer;
+  }
+  .copy-btn:hover { background: #313b48; color: #fff; }
+  .cmd pre button { position: absolute; right: 8px; top: 7px; }
+
+  .steps { list-style: none; padding: 0; margin: 0 0 10px; }
+  .steps li { position: relative; padding-left: 26px; margin-bottom: 8px; }
+  .steps li:last-child { margin-bottom: 0; }
+  .steps .num {
+    position: absolute; left: 0; top: 1px; width: 19px; height: 19px; border-radius: 50%;
+    background: var(--brand); color: #fff; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .steps .st-title { font-weight: 700; font-size: 12.5px; margin-bottom: 3px; }
+
+  .rules { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .rule { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 7px 10px; font-size: 11.5px; line-height: 1.42; }
+  .rule b { color: #9a3412; display: block; margin-bottom: 2px; font-size: 12px; }
+  .rule code { background: rgba(255,255,255,.7); padding: 0 3px; border-radius: 3px; }
+
+  .layers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+  .layer { border: 1px solid var(--line); border-top: 3px solid var(--brand); border-radius: 6px; padding: 6px 8px; background: #fcfffd; font-size: 11px; line-height: 1.38; }
+  .layer b { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--brand-dark); }
+
+  .warn { color: #b45309; font-weight: 600; }
+  .ok { color: var(--brand-dark); font-weight: 600; }
+
+  footer {
+    padding: 10px 22px 14px; border-top: 1px solid var(--line);
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    color: var(--muted); font-size: 11.5px; background: #fbfcfd;
+  }
+
+  @media (max-width: 980px) {
+    .g2, .g2b { grid-template-columns: 1fr; }
+    .rules { grid-template-columns: 1fr 1fr; }
+    .layers { grid-template-columns: 1fr 1fr; }
+  }
+
+  @page { size: A4 landscape; margin: 8mm; }
+  @media print {
+    body { background: #fff; font-size: 10.5px; }
+    .page { margin: 0; border: none; box-shadow: none; border-radius: 0; max-width: none; }
+    header { padding: 10px 16px; background: #0b5a2b !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    header h1 { font-size: 18px; }
+    main { padding: 10px 12px 6px; }
+    .grid { gap: 9px; margin-bottom: 9px; }
+    .card { break-inside: avoid; }
+    .card-h { padding: 5px 10px; font-size: 12px; background: #f6f8fa !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .card-b { padding: 7px 10px; }
+    th, td { padding: 3px 6px; font-size: 10px; }
+    .cmd { background: #f4f6f8 !important; color: #111827 !important; border: 1px solid #d1d5db; margin-bottom: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .cmd pre { padding: 3px 10px 6px; font-size: 9.5px; color: #111827; }
+    .cmd-label { display: none; }
+    .cmd .cm { color: #6b7280; }
+    .copy-btn { display: none; }
+    .steps li { margin-bottom: 4px; }
+    .rules { grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .rule { background: #fff7ed !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 9.8px; padding: 4px 7px; }
+    .layers { gap: 5px; margin-bottom: 6px; }
+    .layer { font-size: 9.5px; padding: 4px 6px; }
+    footer { padding: 6px 12px 8px; font-size: 9.5px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>UISUM Docker 全栈部署说明 <span style="font-weight:400;font-size:15px;opacity:.85">（一页速查版）</span></h1>
+      <div class="sub">编排入口 <code style="color:#fff">compose.app.yaml</code> · 项目名 <code style="color:#fff">uisum-docker</code> · 与本地开发 4 服务并存互不干扰 · 整理日期 2026-12-31</div>
+      <div class="badges">
+        <span class="badge">Web / PostgreSQL / Redis healthy</span>
+        <span class="badge">Worker 在线消费 BullMQ</span>
+        <span class="badge">verify:p0 285 项断言实测全过</span>
+        <span class="badge">本机运行时：colima · Docker 29.5.2</span>
+      </div>
+    </div>
+    <div class="links">
+      <a href="http://localhost:3100/" target="_blank" rel="noreferrer">前台首页 ↗</a>
+      <a class="secondary" href="http://localhost:3100/admin/" target="_blank" rel="noreferrer">管理后台 /admin/ ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid g2">
+      <!-- 左：架构与端口 -->
+      <section class="card">
+        <div class="card-h"><span>1. 容器架构与端口隔离（全部仅绑回环 127.0.0.1）</span><span class="tag">与本地栈不冲突</span></div>
+        <div class="card-b">
+          <div class="arch-wrap">
+            <svg viewBox="0 0 640 112" width="100%" height="104" aria-label="Docker 全栈拓扑图">
+              <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#00ae42"/></marker></defs>
+              <rect x="8" y="32" width="104" height="46" rx="8" fill="#e8f8ee" stroke="#00ae42"/>
+              <text x="60" y="52" text-anchor="middle" font-size="11" font-weight="700" fill="#0b5a2b">浏览器 / 宿主脚本</text>
+              <text x="60" y="67" text-anchor="middle" font-size="10" fill="#5c6270">localhost:3100</text>
+              <line x1="114" y1="55" x2="156" y2="55" stroke="#00ae42" stroke-width="1.8" marker-end="url(#arr)"/>
+              <rect x="160" y="14" width="134" height="84" rx="8" fill="#f4fbf6" stroke="#00ae42"/>
+              <text x="227" y="32" text-anchor="middle" font-size="11.5" font-weight="700" fill="#111">web (runner)</text>
+              <text x="227" y="47" text-anchor="middle" font-size="10" fill="#333">Next standalone</text>
+              <text x="227" y="61" text-anchor="middle" font-size="10" fill="#333">node server.js</text>
+              <text x="227" y="77" text-anchor="middle" font-size="9.5" fill="#666">容器内 :3000</text>
+              <rect x="334" y="14" width="134" height="84" rx="8" fill="#f4fbf6" stroke="#00ae42"/>
+              <text x="401" y="32" text-anchor="middle" font-size="11.5" font-weight="700" fill="#111">worker</text>
+              <text x="401" y="47" text-anchor="middle" font-size="10" fill="#333">tsx src/worker</text>
+              <text x="401" y="61" text-anchor="middle" font-size="10" fill="#333">9 步校验 + Outbox</text>
+              <text x="401" y="77" text-anchor="middle" font-size="9.5" fill="#666">不暴露宿主端口</text>
+              <line x1="296" y1="40" x2="330" y2="40" stroke="#00ae42" stroke-width="1.5" marker-end="url(#arr)"/>
+              <rect x="508" y="8" width="124" height="44" rx="7" fill="#f8fafc" stroke="#94a3b8"/>
+              <text x="570" y="25" text-anchor="middle" font-size="11" font-weight="700" fill="#111">postgres:16-alpine</text>
+              <text x="570" y="40" text-anchor="middle" font-size="10" fill="#444">宿主 55432 → 5432</text>
+              <rect x="508" y="60" width="124" height="44" rx="7" fill="#f8fafc" stroke="#94a3b8"/>
+              <text x="570" y="77" text-anchor="middle" font-size="11" font-weight="700" fill="#111">redis:7-alpine</text>
+              <text x="570" y="92" text-anchor="middle" font-size="10" fill="#444">宿主 56379 → 6379</text>
+              <line x1="470" y1="30" x2="504" y2="30" stroke="#64748b" stroke-width="1.3" marker-end="url(#arr)"/>
+              <line x1="470" y1="82" x2="504" y2="82" stroke="#64748b" stroke-width="1.3" marker-end="url(#arr)"/>
+            </svg>
+          </div>
+          <table>
+            <thead><tr><th>组件</th><th>Docker 宿主映射</th><th>容器间地址</th><th>本地原开发栈（不变）</th></tr></thead>
+            <tbody>
+              <tr><td><b>Web</b></td><td><code>http://localhost:3100</code></td><td><code>web:3000</code></td><td><code>localhost:3000</code>（PGlite + Worker）</td></tr>
+              <tr><td><b>PostgreSQL 16</b></td><td><code>127.0.0.1:55432</code></td><td><code>postgres:5432</code></td><td><code>127.0.0.1:5432</code>（PGlite）</td></tr>
+              <tr><td><b>Redis 7</b></td><td><code>127.0.0.1:56379</code></td><td><code>redis:6379</code></td><td><code>127.0.0.1:6379</code></td></tr>
+              <tr><td><b>对象存储</b></td><td>宿主机 <code>./.data/docker-storage</code></td><td><code>/data/storage</code></td><td>宿主机 <code>./.data/storage</code></td></tr>
+            </tbody>
+          </table>
+          <div class="note" style="margin-top:6px">PG 账号/库：<code>uisum</code> / <code>uisum_docker_pw</code> / <code>uisum</code>；数据持久化在命名卷 <code>uisum-docker_pg_data</code>、<code>uisum-docker_redis_data</code>。开发 Token 与本地一致：<code>replace-with-admin-token</code> / <code>replace-with-csrf-token</code>。</div>
+        </div>
+      </section>
+
+      <!-- 右：日常运维 -->
+      <section class="card">
+        <div class="card-h"><span>2. 日常运维速查（在项目根目录执行）</span><span class="tag">点击复制</span></div>
+        <div class="card-b">
+          <div class="cmd">
+            <div class="cmd-label"><span>代码更新后重建并重启全栈（本地代码改动不会自动同步进镜像）</span><button class="copy-btn" data-copy="up">复制</button></div>
+            <pre id="cmd-up">docker compose -f compose.app.yaml up -d --build</pre>
+          </div>
+          <div class="cmd">
+            <div class="cmd-label"><span>查看四容器状态与健康检查</span><button class="copy-btn" data-copy="ps">复制</button></div>
+            <pre id="cmd-ps">docker compose -f compose.app.yaml ps</pre>
+          </div>
+          <div class="cmd">
+            <div class="cmd-label"><span>跟踪 Worker 校验日志 / Web 访问日志</span><button class="copy-btn" data-copy="logs">复制</button></div>
+            <pre id="cmd-logs">docker compose -f compose.app.yaml logs -f worker
+docker compose -f compose.app.yaml logs -f web</pre>
+          </div>
+          <div class="cmd">
+            <div class="cmd-label"><span>停止容器（保留数据库卷和已上传文件）</span><button class="copy-btn" data-copy="down">复制</button></div>
+            <pre id="cmd-down">docker compose -f compose.app.yaml down</pre>
+          </div>
+          <div class="cmd">
+            <div class="cmd-label"><span class="warn" style="color:#fca5a5">危险：连数据库卷一起清空重来（仅影响 Docker 栈）</span><button class="copy-btn" data-copy="wipe">复制</button></div>
+            <pre id="cmd-wipe">docker compose -f compose.app.yaml down -v
+rm -rf .data/docker-storage</pre>
+          </div>
+          <div class="note"><strong>管理后台登录：</strong>打开 <code>http://localhost:3100/admin/</code>，输入 API Token 与 CSRF Token（同上）。上传包经 Web 接收后由 <b>worker 容器</b>完成 9 步校验与 WebP 预览生成。</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="grid g2b">
+      <!-- 左：首次部署与数据迁移 -->
+      <section class="card">
+        <div class="card-h"><span>3. 首次冷启动与货架数据迁入（本次已导入 122 个资源）</span><span class="tag">幂等</span></div>
+        <div class="card-b">
+          <ol class="steps">
+            <li>
+              <span class="num">1</span>
+              <div class="st-title">启动基础设施并初始化 DDL</div>
+              <div class="note">首次启动空卷时，PG 官方入口自动执行 <code>db/schema.sql</code>（14 张表，非 IF NOT EXISTS）与 <code>db/seed-categories.sql</code>（9 个分类）。</div>
+            </li>
+            <li>
+              <span class="num">2</span>
+              <div class="st-title">从本地开发库导出全量快照（15 张表，保留原 ID/slug）</div>
+              <div class="cmd"><pre>pnpm exec tsx src/scripts/export-db-snapshot.ts --out /tmp/uisum-db-snapshot.json</pre></div>
+            </li>
+            <li>
+              <span class="num">3</span>
+              <div class="st-title">复制存储对象并导入 Docker PG（自动清种子分类、重置 11 个自增序列）</div>
+              <div class="cmd"><pre>mkdir -p .data/docker-storage &amp;&amp; cp -R .data/storage/. .data/docker-storage/
+DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
+  pnpm exec tsx src/scripts/import-db-snapshot.ts --file /tmp/uisum-db-snapshot.json</pre></div>
+            </li>
+            <li>
+              <span class="num">4</span>
+              <div class="st-title">构建并启动 Web + Worker</div>
+              <div class="cmd"><pre>docker compose -f compose.app.yaml up -d --build</pre></div>
+            </li>
+          </ol>
+          <div class="note">导入脚本幂等：<code>assets</code> 表非空则直接跳过，不会覆盖 Docker 内已有资产。顺序：先起 <code>postgres</code>（或已 initdb）再执行第 2～4 步；全新部署无本地库数据时跳过第 2～3 步即可。</div>
+        </div>
+      </section>
+
+      <!-- 右：验证与镜像分层 -->
+      <section class="card">
+        <div class="card-h"><span>4. 对 Docker 栈跑完整 P0 集成验证（285 项断言）</span><span class="tag">实测通过</span></div>
+        <div class="card-b">
+          <div class="cmd">
+            <div class="cmd-label"><span>环境变量指向 Docker 端口与存储目录，不污染 .env.local</span><button class="copy-btn" data-copy="verify">复制</button></div>
+            <pre id="cmd-verify">env DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
+    REDIS_URL="redis://127.0.0.1:56379" \
+    PUBLIC_BASE_URL="http://localhost:3100" \
+    VERIFY_BASE_URL="http://localhost:3100" \
+    STORAGE_LOCAL_DIR="$PWD/.data/docker-storage" \
+    pnpm verify:p0</pre>
+          </div>
+          <div class="note" style="margin-bottom:10px">验证脚本会在 Docker 库临时创建并发布 1 个测试资源（实测由 <b>worker 容器</b>真实处理），跑完自动删除并恢复原货架数量。下载接口需带浏览 Cookie，裸 curl 会被防刷主体校验拦截（符合设计）。</div>
+
+          <div class="layers">
+            <div class="layer"><b>deps</b>pnpm install --frozen-lockfile，含 devDeps 的 tsx，npm 走 npmmirror</div>
+            <div class="layer"><b>builder</b>prisma generate + pnpm build；内置构建期占位 env</div>
+            <div class="layer"><b>runner (web)</b>Next standalone 直接 node server.js；另拷 .next/static 与 config/</div>
+            <div class="layer"><b>worker</b>完整依赖 + prisma generate，跑 tsx src/worker/index.ts</div>
+          </div>
+          <div class="note">基础镜像统一 <code>node:22-bookworm-slim</code> + <code>openssl</code>（Debian glibc 保证 Prisma 6 引擎 ABI 一致）。Prisma 查询引擎已由 Next standalone 自动追踪打包，无需手工 COPY。</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 红线 -->
+    <section class="card" style="margin-bottom:14px">
+      <div class="card-h"><span>5. 六条部署红线（违反任意一条会导致本地脚本串库或运行期报错）</span></div>
+      <div class="card-b">
+        <div class="rules">
+          <div class="rule"><b>① 绝不新建根目录 .env</b>Docker 环境变量只写在 <code>compose.app.yaml</code> 的 <code>environment:</code>。<code>env.ts</code> 会加载根 <code>.env</code> 污染本地脚本。</div>
+          <div class="rule"><b>② 不修改开发 Token</b><code>.env.local</code> 与 compose 中均保持 <code>replace-with-admin-token</code> / <code>replace-with-csrf-token</code>。</div>
+          <div class="rule"><b>③ DDL 只在空卷首启执行</b><code>schema.sql</code> 无 <code>IF NOT EXISTS</code>，切勿对已有数据的卷重跑 initdb；升级 DDL 走 <code>db/migrations</code>。</div>
+          <div class="rule"><b>④ config/ 必须拷入 runner</b>运行时 <code>meta-schema.ts</code> 按 <code>process.cwd()/config/meta.schema.json</code> 读取，standalone 不会自动追踪。</div>
+          <div class="rule"><b>⑤ 禁用 prisma db push</b>表结构唯一事实源是 <code>db/schema.sql</code>，Prisma 枚举用 String 映射。</div>
+          <div class="rule"><b>⑥ Web 与 Worker 共用存储卷</b>两者必须同挂 <code>./.data/docker-storage</code>，否则 Worker 生成的预览图 Web 读不到。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 排障表 -->
+    <section class="card">
+      <div class="card-h"><span>6. 本次部署实测踩坑与故障排查对照表</span><span class="tag">已验证修复</span></div>
+      <div class="card-b">
+        <table>
+          <thead><tr><th style="width:31%">现象 / 报错</th><th style="width:25%">根因</th><th>修复方法（可直接执行或照此检查）</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>拉镜像报 <code>proxyconnect ... 192.168.5.2:xxxx connection refused</code></td>
+              <td>colima VM 的 <code>daemon.json</code> 残留已失效的宿主代理端口</td>
+              <td>在 VM 内（<code>colima ssh</code>，sudo）编辑 <code>/etc/docker/daemon.json</code> 删除 <code>proxies</code> 键（保留 <code>registry-mirrors</code>），执行 <code>sudo systemctl restart docker</code>。</td>
+            </tr>
+            <tr>
+              <td>VM 内所有网络请求 0ms 失败、容器内 DNS 解析失败</td>
+              <td><code>/etc/resolv.conf</code> 是指向未安装 systemd-resolved stub 的悬空软链接</td>
+              <td><code>colima ssh</code> 后：<code>sudo rm -f /etc/resolv.conf</code> 并写入普通文件两行 <code>nameserver 192.168.5.2</code>、<code>nameserver 223.5.5.5</code>。</td>
+            </tr>
+            <tr>
+              <td><code>next build</code> 收集 <code>/robots.txt</code> 时 Zod 报缺 <code>DATABASE_URL</code></td>
+              <td><code>.dockerignore</code> 排除了 <code>.env*</code>，模块顶层 <code>env.ts</code> 强校验</td>
+              <td>已在 <code>Dockerfile</code> <code>builder</code> 阶段内置占位 <code>ENV DATABASE_URL / REDIS_URL / PUBLIC_BASE_URL</code>（不进入运行镜像）。</td>
+            </tr>
+            <tr>
+              <td><code>COPY /app/node_modules/.prisma/client</code> 路径不存在</td>
+              <td>pnpm 把生成的 client 放在 <code>node_modules/.pnpm/...</code> 虚拟目录</td>
+              <td>不要手动 COPY；Next standalone 的 nft 已自动打包 <code>.prisma/client</code> 与 <code>libquery_engine-debian-openssl-3.0.x.so.node</code>。</td>
+            </tr>
+            <tr>
+              <td>快照导入把快照覆盖成 0 行，或 <code>Response from the Engine was empty</code></td>
+              <td>从带顶层 <code>main()</code> 的 export 脚本交叉 import 常量触发误导出；空表执行 <code>createMany([])</code></td>
+              <td>常量已抽到纯文件 <code>src/scripts/db-snapshot-tables.ts</code>；import 脚本跳过空表。<b>严禁</b>从带顶层执行代码的脚本 import 常量。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>部署文件：<code>Dockerfile</code> · <code>.dockerignore</code> · <code>compose.app.yaml</code>（原 <code>compose.yaml</code> 仅为本地开发依赖栈，勿混用）</span>
+    <span>详细架构与契约以唯一人读总文档 <code>UISUM-开发文档.md</code> §3.5 为准 · 版本 v1.22</span>
+  </footer>
+</div>
+<script>
+  document.querySelectorAll('.copy-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-copy');
+      const text = document.getElementById('cmd-' + id).innerText;
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = old; }, 1200);
+      } catch (e) {
+        btn.textContent = '请手动复制';
+      }
+    });
+  });
+</script>
+</body>
+</html>

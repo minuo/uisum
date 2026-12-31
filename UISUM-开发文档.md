@@ -134,6 +134,8 @@ rm -rf .next && pnpm build  # 本机 WorkBuddy 沙箱构建：新版安全删除
 
 本机 Docker（colima 运行时，Docker 29.5.2 / Compose v2.40.3）已完整部署并验证通过，且与本地 PGlite 开发栈 **并存互不干扰**。
 
+> **一页速查版**：根目录 [`Docker部署说明.html`](./Docker部署说明.html)（浏览器直接打开，命令一键复制，支持 A4 横向一页打印），汇总拓扑端口隔离、日常运维、数据迁移、`verify:p0` 验证、六条红线与 colima/构建/快照踩坑对照表；本节为完整文字契约。
+
 **文件组成**：
 - `Dockerfile`（多阶段，基础镜像 `node:22-bookworm-slim` + `openssl`）：
   - `deps`：`pnpm install --frozen-lockfile`（含 `tsx` 供 Worker 使用，镜像内 npm 拉包走 `registry.npmmirror.com` 加速）；
