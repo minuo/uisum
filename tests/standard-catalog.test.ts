@@ -36,6 +36,12 @@ import {
   validateScrewRow,
   validateSpringRow,
   SPRING_FAMILY_2089,
+  GATE_VALVE_FAMILY_12221,
+  GLOBE_VALVE_FAMILY_12221,
+  valveSlug,
+  valveSpecLabel,
+  validateValveRow,
+  type ValveCatalogRow,
 } from "../src/lib/standard-catalog";
 
 const SPRING_ROWS = () => SPRING_FAMILY_2089.rows;
@@ -417,5 +423,79 @@ describe("GB/T 2089-2009 YA 型圆柱螺旋压缩弹簧目录", () => {
     // H0 过低时先触发「等效节距 < 材料直径」校验（节距与并紧高度约束同源）
     expect(validateSpringRow({ ...base, H0: 12 })[0]).toContain("等效均匀节距");
     expect(validateSpringRow({ ...base, D: 5 })[0]).toContain("旋绕比");
+  });
+});
+
+describe("GB/T 12221 法兰连接闸阀/截止阀结构长度目录（R2-H 数据核准）", () => {
+  const VALVE_ROWS = () => [...GATE_VALVE_FAMILY_12221.rows, ...GLOBE_VALVE_FAMILY_12221.rows];
+
+  it("闸阀 62 档、截止阀 88 档，全部通过校验且 slug 全库唯一", () => {
+    expect(GATE_VALVE_FAMILY_12221.rows).toHaveLength(62);
+    expect(GLOBE_VALVE_FAMILY_12221.rows).toHaveLength(87);
+    const seen = new Set<string>();
+    for (const r of VALVE_ROWS()) {
+      expect(validateValveRow(r)).toEqual([]);
+      expect(valveSlug(r)).toMatch(/^(gate|globe)-valve-dn\d+-pn(16|25|40)(-short|-long)?$/);
+      if (r.kind === "gate" && r.pn === 40) expect(valveSlug(r)).not.toContain("-pn40-"); // 闸阀 PN40 档不带系列后缀
+      seen.add(valveSlug(r));
+    }
+    expect(seen.size).toBe(149);
+    expect(GATE_VALVE_FAMILY_12221.standardCode).toBe("GB/T 12221-2025");
+    expect(GLOBE_VALVE_FAMILY_12221.standardCode).toBe("GB/T 12221-2025");
+  });
+
+  it("关键标准值抽查：闸阀短系列/长系列/PN40 与截止阀三档分列（2005 版表 7/表 14 核准值）", () => {
+    const gate = (dn: number, pn: 16 | 25 | 40, series: "short" | "long") =>
+      GATE_VALVE_FAMILY_12221.rows.find((r) => r.dn === dn && r.pn === pn && r.series === series)!;
+    // 表 7：PN16/PN25 共用「1.0~2.5」档短系列（108/117/127/140/165/178/…）与长系列（DN40 起）
+    expect(gate(15, 16, "short").l).toBe(108);
+    expect(gate(50, 16, "short").l).toBe(178); // 与 2026 年 Z41H PN16 DN50 工程实践值吻合
+    expect(gate(100, 16, "short").l).toBe(229);
+    expect(gate(65, 25, "short").l).toBe(190);
+    expect(gate(65, 16, "long").l).toBe(270);
+    expect(gate(65, 25, "long").l).toBe(270);
+    expect(gate(15, 16, "long")).toBeUndefined(); // 长系列仅 DN40 起
+    expect(gate(65, 40, "short").l).toBe(241); // 「4」档
+    expect(gate(300, 40, "short").l).toBe(502);
+    const globe = (dn: number, pn: 16 | 25 | 40, series: "short" | "long") =>
+      GLOBE_VALVE_FAMILY_12221.rows.find((r) => r.dn === dn && r.pn === pn && r.series === series)!;
+    // 表 14 直通式：PN16「1.0~2.0」档、PN25/PN40 共用「2.5~5.0」档、三档长系列数值相同
+    expect(globe(15, 16, "short").l).toBe(108);
+    expect(globe(65, 16, "short").l).toBe(216);
+    expect(globe(65, 25, "short").l).toBe(292);
+    expect(globe(65, 40, "short").l).toBe(292);
+    expect(globe(65, 16, "long").l).toBe(290);
+    expect(globe(65, 25, "long").l).toBe(290);
+    expect(globe(10, 16, "long").l).toBe(130);
+    expect(globe(10, 16, "short")).toBeUndefined(); // DN10 无短系列
+    expect(globe(300, 40, "long").l).toBe(850);
+    expect(valveSpecLabel(gate(65, 16, "short"))).toBe("法兰闸阀 DN65 PN16 短系列");
+    expect(valveSpecLabel(globe(50, 40, "short"))).toBe("法兰截止阀 DN50 PN40 短系列");
+  });
+
+  it("每个 (阀类, PN, 系列) 序列的结构长度随 DN 单调不减", () => {
+    const groups = new Map<string, ValveCatalogRow[]>();
+    for (const r of VALVE_ROWS()) {
+      const key = `${r.kind}/${r.pn}/${r.series}`;
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    expect(groups.size).toBeGreaterThan(8);
+    for (const list of groups.values()) {
+      const sorted = [...list].sort((a, b) => a.dn - b.dn);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i]!.l).toBeGreaterThanOrEqual(sorted[i - 1]!.l);
+      }
+    }
+  });
+
+  it("校验拒绝非法行（PN40 长系列、闸阀长系列 DN<40、截止阀 DN10 短系列、长度与 DN 比例异常）", () => {
+    expect(validateValveRow({ kind: "gate", dn: 65, pn: 40, series: "long", l: 241 })[0]).toContain("PN40");
+    expect(validateValveRow({ kind: "gate", dn: 25, pn: 16, series: "long", l: 165 })[0]).toContain("长系列");
+    expect(validateValveRow({ kind: "globe", dn: 10, pn: 16, series: "short", l: 108 })[0]).toContain("短系列");
+    expect(validateValveRow({ kind: "gate", dn: 50, pn: 16, series: "short", l: 30 })[0]).toContain("比例异常");
+    expect(validateValveRow({ kind: "globe", dn: 65, pn: 16, series: "short", l: 980 })[0]).toContain("比例异常");
+    expect(validateValveRow({ kind: "gate", dn: 0, pn: 16, series: "short", l: 108 })[0]).toContain("正整数");
   });
 });

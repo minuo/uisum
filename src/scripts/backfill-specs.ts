@@ -2,7 +2,7 @@
  * 存量标准件 `meta.json` 工程规格回填脚本（R1-B）。
  * - 只补 `meta.specs` 与派生标签，绝不改动 STL/预览 blob、slug、分类、版本或 publishedAt；
  * - 每条规格数值与当前模型几何参数做一致性自检（如法兰 bbox 总高 = C + f1、螺母厚度 bbox = m），再经 `validateMetaJson` 校验；
- * - 非标准简化示意件（hex-flange-bearing，12 面演示模型）不强塞标准号，保留无 specs 的几何参数降级展示；
+ * - 非标准简化示意件不强塞标准号，保留无 specs 的几何参数降级展示（该示例种子资源已于 2027-01-01 应用户要求移除）；
  * - 同步更新本地 `.data/seed*` 下对应的 `meta.json` 源文件，避免后续重打包丢失规格。
  *
  * 用法：

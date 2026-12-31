@@ -1235,8 +1235,6 @@ async function main() {
     const elbowDn65Html = (await (await fetchRaw("/assets/dn65-lr90-elbow/")).text()).replace(/<!-- -->/g, "");
     const elbowSpecsPart = (elbowDn65Html.split('data-testid="engineering-specs"')[1] ?? "").split("</table>")[0] ?? "";
     assert(elbowSpecsPart.includes("GB/T 12459-2017") && elbowSpecsPart.includes("73 mm") && !elbowSpecsPart.includes("76.1 mm"), "DN65 弯头详情页规格表外径已修正为 73 mm（GB/T 12459-2017 Ⅰ系列）而非 76.1 mm");
-    const legacyDemoHtml = await (await fetchRaw("/assets/hex-flange-bearing/")).text();
-    assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();
     assert(valveDetailHtml.includes('data-testid="engineering-specs"') && valveDetailHtml.includes("PN16"), "多部件球阀详情页展示工程规格块");
     const screwM12Html = (await (await fetchRaw("/assets/gb701-m12x40-socket-cap-screw/")).text()).replace(/<!-- -->/g, "");
