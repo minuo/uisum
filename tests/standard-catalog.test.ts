@@ -2,18 +2,42 @@ import { describe, expect, it } from "vitest";
 import {
   FLANGE_FAMILIES,
   NUT_GB6170_ROWS,
+  SCREW_FAMILY_701,
+  SPUR_GEAR_FAMILY,
+  buildGearMesh,
   buildHexNutMesh,
   buildHexNutMeta,
   buildPlFlangeMesh,
   buildPlFlangeMeta,
+  buildScrewMesh,
   flangePlateThickness,
   flangeSlug,
   flangeTheoreticalVolumeMm3,
+  gearHalfToothAngle,
+  gearPitchDiameter,
+  gearRootDiameter,
+  gearSlug,
+  gearTipDiameter,
   nutMinorDiameter,
   nutSlug,
+  spurGearOutline,
+  screwSlug,
+  screwThreadLength,
   validateFlangeRow,
+  validateGearRow,
   validateNutRow,
+  validateScrewRow,
 } from "../src/lib/standard-catalog";
+
+function shoelace(pts: ReadonlyArray<readonly [number, number]>): number {
+  let acc = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]!;
+    const [x2, y2] = pts[(i + 1) % pts.length]!;
+    acc += x1 * y2 - x2 * y1;
+  }
+  return acc / 2;
+}
 import { validateMetaJson } from "../src/lib/meta-schema";
 
 describe("HG/T 20592 PL-RF 标准法兰尺寸目录", () => {
@@ -254,5 +278,85 @@ describe("HG/T 20606-2009 RF 非金属平垫片目录", () => {
         expect(meta.classification.categories).toEqual(["mechanical/seals"]);
       }
     }
+  });
+});
+
+describe("GB/T 70.1-2008 内六角圆柱头螺钉目录", () => {
+  it("M6–M16 × 4 常用长度共 20 档，全部通过校验、slug 唯一且螺纹长度口径正确", () => {
+    expect(SCREW_FAMILY_701.rows).toHaveLength(20);
+    const sizes = [...new Set(SCREW_FAMILY_701.rows.map((r) => r.size))].sort((a, b) => a - b);
+    expect(sizes).toEqual([6, 8, 10, 12, 16]);
+    const bTable: Record<number, number> = { 6: 24, 8: 28, 10: 32, 12: 36, 16: 44 };
+    for (const r of SCREW_FAMILY_701.rows) {
+      expect(validateScrewRow(r)).toEqual([]);
+      expect(screwSlug(r)).toMatch(/^gb701-m\d+x\d+-socket-cap-screw$/);
+      expect(screwThreadLength(r)).toBe(Math.min(bTable[r.size]!, r.L));
+    }
+    expect(new Set(SCREW_FAMILY_701.rows.map(screwSlug)).size).toBe(20);
+    // M6x16 短于基准 b=24：螺纹贯串全杆
+    expect(screwThreadLength({ size: 6, pitch: 1, dk: 10, k: 6, s: 5, t: 3, L: 16 })).toBe(16);
+    // 头部关键尺寸多源核准值
+    const m12 = SCREW_FAMILY_701.rows.find((r) => r.size === 12 && r.L === 40)!;
+    expect(m12.dk).toBe(18);
+    expect(m12.k).toBe(12);
+    expect(m12.s).toBe(10);
+    expect(m12.t).toBe(6);
+    // 网格水密且与解析体积（圆柱和减六角槽）一致，bbox = dk × dk × (k+L)
+    const built = buildScrewMesh(m12);
+    expect(built.info.bbox).toEqual([18, 18, 52]);
+    expect(Math.abs(built.info.volumeMm3 - built.theoreticalVolumeMm3) / built.theoreticalVolumeMm3).toBeLessThan(0.002);
+  });
+
+  it("校验拒绝几何不变量被破坏的行（槽深超限、杆长过短、头部过小、六角槽过大）", () => {
+    const base = { size: 12, pitch: 1.75, dk: 18, k: 12, s: 10, t: 6, L: 40 };
+    expect(validateScrewRow({ ...base, t: 13 }).length).toBeGreaterThan(0);
+    expect(validateScrewRow({ ...base, L: 10 }).length).toBeGreaterThan(0);
+    expect(validateScrewRow({ ...base, dk: 11 }).length).toBeGreaterThan(0);
+    expect(validateScrewRow({ ...base, s: 17 }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("GB/T 1356-2001 标准直齿圆柱齿轮目录", () => {
+  it("m=1/2/3/4 × z=20/28/36 共 12 档，派生圆径符合标准齿廓定义且齿廓几何有效", () => {
+    expect(SPUR_GEAR_FAMILY.rows).toHaveLength(12);
+    for (const r of SPUR_GEAR_FAMILY.rows) {
+      expect(validateGearRow(r)).toEqual([]);
+      expect(gearPitchDiameter(r)).toBe(r.m * r.z);
+      expect(gearTipDiameter(r)).toBe(r.m * r.z + 2 * r.m);
+      expect(gearRootDiameter(r)).toBe(r.m * r.z - 2.5 * r.m);
+      expect(gearSlug(r)).toBe(`gear-m${r.m}-z${r.z}-spur`);
+      const outline = spurGearOutline(r.m, r.z);
+      // 齿廓 CCW（正面积），顶点数 = z × (左侧 flank 6 点 + 齿顶 3 点 + 右侧 flank 6 点 + 齿根 1 点)
+      expect(shoelace(outline)).toBeGreaterThan(0);
+      expect(outline.length).toBe(r.z * 16);
+    }
+    expect(new Set(SPUR_GEAR_FAMILY.rows.map(gearSlug)).size).toBe(12);
+  });
+
+  it("分度圆弧齿厚符合标准齿条齿廓（πm/2），齿厚向齿根增大", () => {
+    for (const [m, z] of [[1, 20], [2, 28], [3, 36], [4, 20]] as const) {
+      const rp = (m * z) / 2;
+      const arcThickness = 2 * gearHalfToothAngle(m, z, rp) * rp;
+      expect(arcThickness).toBeCloseTo((Math.PI * m) / 2, 6);
+      expect(gearHalfToothAngle(m, z, rp * Math.cos(Math.PI / 9))).toBeGreaterThan(gearHalfToothAngle(m, z, rp));
+    }
+  });
+
+  it("网格水密、体积等于（齿廓面积−孔面积）×齿宽，且 bbox = da × da × b", () => {
+    for (const r of SPUR_GEAR_FAMILY.rows) {
+      const built = buildGearMesh(r);
+      expect(built.info.bbox).toEqual([gearTipDiameter(r), gearTipDiameter(r), r.b]);
+      expect(Math.abs(built.info.volumeMm3 - built.theoreticalVolumeMm3) / built.theoreticalVolumeMm3).toBeLessThan(0.001);
+      // 网格体积与连续齿廓/圆孔参考面积一致（离散略小于真圆，容差 1%）
+      const areaRef = shoelace(spurGearOutline(r.m, r.z)) - Math.PI * (r.d0 / 2) ** 2;
+      expect(Math.abs(built.info.volumeMm3 - areaRef * r.b) / (areaRef * r.b)).toBeLessThan(0.01);
+    }
+  });
+
+  it("校验拒绝根切齿数、非第Ⅰ系列模数、孔壁过薄与齿宽超限", () => {
+    expect(validateGearRow({ m: 2, z: 12, d0: 10, b: 12 })[0]).toContain("根切");
+    expect(validateGearRow({ m: 2.75, z: 20, d0: 10, b: 12 })[0]).toContain("第 Ⅰ 系列");
+    expect(validateGearRow({ m: 4, z: 20, d0: 63, b: 24 })[0]).toContain("壁厚");
+    expect(validateGearRow({ m: 2, z: 20, d0: 10, b: 30 })[0]).toContain("齿宽");
   });
 });

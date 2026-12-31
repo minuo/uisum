@@ -934,6 +934,28 @@ async function main() {
       fastenerFacetHtml.includes('data-testid="facet-size"') && fastenerFacetHtml.includes("size=M12") && !fastenerFacetHtml.includes('data-testid="facet-pressure"'),
       "紧固件分类仅展示公称尺寸 M 系列筛选而不展示空的压力等级行",
     );
+    // ---------- R2-F：内六角螺钉（GB/T 70.1）与直齿轮（GB/T 1356）品类供给 ----------
+    const fastenerTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/fasteners" } } } } });
+    assert(fastenerTotal >= 28, `紧固件分类含螺母 8 + 内六角螺钉 20 达到目录规模（当前 ${fastenerTotal} 个 ≥ 28）`);
+    const fastenerPage1Html = await (await fetchRaw("/categories/mechanical/fasteners/")).text();
+    const fastenerPage2 = await fetchRaw("/categories/mechanical/fasteners/page/2/");
+    const fastenerPage2Html = await fastenerPage2.text();
+    assert(
+      assetSlugsIn(fastenerPage1Html).filter((s) => s.startsWith("gb701-")).length >= 20 &&
+        fastenerPage2.status === 200 &&
+        assetSlugsIn(fastenerPage2Html).length > 0 &&
+        assetSlugsIn(fastenerPage2Html).every((s) => s.endsWith("-hex-nut")),
+      "螺钉上架后紧固件分类共 28 个超过单页容量：第 1 页含 20 个螺钉、第 2 页展示剩余螺母资源",
+    );
+    const screwFacetHtml = await (await fetchRaw("/categories/mechanical/fasteners/?size=M12")).text();
+    assert(assetSlugsIn(screwFacetHtml).every((s) => /-(hex-nut|socket-cap-screw)$/.test(s)) && assetSlugsIn(screwFacetHtml).some((s) => s === "gb701-m12x40-socket-cap-screw"), "?size=M12 规格筛选同时命中 M12 螺母与 M12 螺钉");
+    const gearTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/gears" } } } } });
+    const gearPageHtml = await (await fetchRaw("/categories/mechanical/gears/")).text();
+    const gearSlugs = assetSlugsIn(gearPageHtml);
+    assert(
+      gearTotal === 12 && gearSlugs.length === 12 && gearSlugs.every((s) => /^gear-m\d-z\d+-spur$/.test(s)) && gearPageHtml.includes("size=m2-z28") && !gearPageHtml.includes("page/2"),
+      "齿轮分类由空分类充实为 12 个 m/z 组合规格，单页容纳且展示 m-z 公称尺寸 facet",
+    );
     const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
@@ -1204,6 +1226,18 @@ async function main() {
     assert(!legacyDemoHtml.includes('data-testid="engineering-specs"') && legacyDemoHtml.includes('data-testid="geometry-specs"') && legacyDemoHtml.includes("60 × 60 × 20"), "无 specs 的非标准示意资源降级展示几何参数而不硬造标准号");
     const valveDetailHtml = await (await fetchRaw("/assets/dn65-ball-valve-pn16/")).text();
     assert(valveDetailHtml.includes('data-testid="engineering-specs"') && valveDetailHtml.includes("PN16"), "多部件球阀详情页展示工程规格块");
+    const screwM12Html = (await (await fetchRaw("/assets/gb701-m12x40-socket-cap-screw/")).text()).replace(/<!-- -->/g, "");
+    const screwSpecsPart = (screwM12Html.split('data-testid="engineering-specs"')[1] ?? "").split("</table>")[0] ?? "";
+    assert(
+      screwM12Html.includes('data-testid="engineering-specs"') && screwSpecsPart.includes("GB/T 70.1-2008") && screwSpecsPart.includes("18 mm") && screwSpecsPart.includes("10 mm") && screwSpecsPart.includes("40 mm"),
+      "M12×40 内六角螺钉详情页展示 GB/T 70.1-2008 规格与 dk=18、s=10、L=40 mm",
+    );
+    const gearM3Html = (await (await fetchRaw("/assets/gear-m3-z36-spur/")).text()).replace(/<!-- -->/g, "");
+    const gearSpecsPart = (gearM3Html.split('data-testid="engineering-specs"')[1] ?? "").split("</table>")[0] ?? "";
+    assert(
+      gearM3Html.includes('data-testid="engineering-specs"') && gearSpecsPart.includes("GB/T 1356") && gearSpecsPart.includes("108 mm") && gearSpecsPart.includes("114 mm") && gearSpecsPart.includes("100.5 mm"),
+      "m3 z36 直齿轮详情页展示 GB/T 1356 规格与 d=108、da=114、df=100.5 mm",
+    );
     const relatedIdx = detailRelatedHtml.indexOf('aria-label="相关资源"');
     assert(relatedIdx > 0, "详情页展示「相关资源」区块");
     const relatedSection = detailRelatedHtml.slice(relatedIdx, detailRelatedHtml.length);

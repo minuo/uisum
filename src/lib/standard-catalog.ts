@@ -1032,3 +1032,449 @@ export function buildGasketMeta(
     },
   };
 }
+
+/* ===================== GB/T 70.1-2008 内六角圆柱头螺钉目录 ===================== */
+
+export interface ScrewCatalogRow {
+  /** 螺纹公称直径 d，mm（M6 → 6） */
+  size: number;
+  /** 粗牙螺距 P，mm（GB/T 193） */
+  pitch: number;
+  /** 头部直径 dk（理论光滑值），mm */
+  dk: number;
+  /** 头部高度 k，mm */
+  k: number;
+  /** 内六角花孔对边宽度 s，mm */
+  s: number;
+  /** 内六角槽（最小）深度 t，mm */
+  t: number;
+  /** 公称长度 L（支承面至螺杆末端），mm */
+  L: number;
+}
+
+export interface ScrewFamily {
+  id: "screw-701";
+  standardCode: "GB/T 70.1-2008";
+  tableRef: string;
+  rows: ScrewCatalogRow[];
+}
+
+/**
+ * GB/T 70.1-2008 内六角圆柱头螺钉（ISO 4762:2004, MOD）常用粗牙规格。
+ * 头部尺寸 [d, P, dk, k, s, t] 取自 GB/T 70.1-2008 表 1，经易紧通与华人螺丝网两个独立公开尺寸表交叉核准一致；
+ * 螺纹基准长度 b（l ≤ 125 档）：M6=24、M8=28、M10=32、M12=36、M16=44（同上多源核准）。
+ * 公称长度 L 为各规格常用供货档（GB/T 70.1 公称长度系列内取常用值），每规格 4 档共 20 个 SKU。
+ * 内六角深度 t 为表列最小值，建模按最小深度开槽。
+ */
+const SCREW_HEAD_RAW: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+  [6, 1, 10, 6, 5, 3],
+  [8, 1.25, 13, 8, 6, 4],
+  [10, 1.5, 16, 10, 8, 5],
+  [12, 1.75, 18, 12, 10, 6],
+  [16, 2, 24, 16, 14, 8],
+];
+
+/** 螺纹基准长度 b（l ≤ 125 档），GB/T 70.1-2008 表 2/表 3 口径。 */
+export const SCREW_THREAD_B: Readonly<Record<number, number>> = { 6: 24, 8: 28, 10: 32, 12: 36, 16: 44 };
+
+const SCREW_LENGTHS: Readonly<Record<number, readonly number[]>> = {
+  6: [16, 20, 30, 40],
+  8: [20, 30, 40, 50],
+  10: [20, 30, 45, 60],
+  12: [25, 40, 50, 60],
+  16: [30, 45, 60, 80],
+};
+
+export const SCREW_FAMILY_701: ScrewFamily = {
+  id: "screw-701",
+  standardCode: "GB/T 70.1-2008",
+  tableRef: "GB/T 70.1-2008 表 1 头部尺寸（dk/k/s/t）、表 2/3 螺纹长度 b 与公称长度系列",
+  rows: SCREW_HEAD_RAW.flatMap(([size, pitch, dk, k, s, t]) =>
+    SCREW_LENGTHS[size]!.map((L) => ({ size, pitch, dk, k, s, t, L })),
+  ),
+};
+
+export function screwSlug(r: ScrewCatalogRow): string {
+  return `gb701-m${r.size}x${r.L}-socket-cap-screw`;
+}
+
+/** 建模螺纹段长度：取表列基准长度 b 与公称长度 L 的较小值（L ≤ b 时螺纹贯串全杆）。 */
+export function screwThreadLength(r: ScrewCatalogRow): number {
+  return Math.min(SCREW_THREAD_B[r.size] ?? 2 * r.size + 12, r.L);
+}
+
+export function validateScrewRow(r: ScrewCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["size", r.size], ["pitch", r.pitch], ["dk", r.dk], ["k", r.k], ["s", r.s], ["t", r.t], ["L", r.L]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (r.dk <= r.size) errors.push(`头部直径 dk=${r.dk} 必须大于螺纹公称直径 d=${r.size}`);
+  if (r.t >= r.k) errors.push(`内六角深度 t=${r.t} 必须小于头部高度 k=${r.k}`);
+  if (r.t < 0.3 * r.k || r.t > 0.9 * r.k) errors.push(`内六角深度 t=${r.t} 超出头部高度 k=${r.k} 的合理区间 [0.3k, 0.9k]`);
+  if (r.s / Math.sqrt(3) >= (r.dk / 2) * 0.92) errors.push(`内六角内切半径 s/√3=${(r.s / Math.sqrt(3)).toFixed(2)} 相对头部半径 dk/2=${(r.dk / 2).toFixed(2)} 余量不足`);
+  if (r.L < 1.5 * r.size) errors.push(`公称长度 L=${r.L} 过短（应 ≥ 1.5d=${1.5 * r.size}）`);
+  return errors;
+}
+
+export interface ScrewBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+}
+
+/**
+ * 内六角圆柱头螺钉建模：螺杆 z∈[0,L] 光杆圆柱（公称直径 d），头部 z∈[L, L+k] 圆柱，
+ * 头顶向内开深度 t 的正六角槽（对边 s）。外表面 7 块面片逐边配对：螺杆端面、螺杆柱面、
+ * 头部支承环面（外 dk 内 d）、头部柱面、头顶环面（外 dk 内六角）、六角槽侧壁（内表面）、六角槽底面。
+ * 不建螺旋螺纹牙型（光杆简化），体积与解析理论值（圆柱和减六角槽柱）比对卡 0.2%。
+ */
+export function buildScrewMesh(r: ScrewCatalogRow): ScrewBuildResult {
+  const errors = validateScrewRow(r);
+  if (errors.length > 0) throw new Error(`螺钉尺寸表校验失败（M${r.size}×${r.L}）：${errors.join("；")}`);
+  const mesh = new MeshBuilder();
+  const head = circle(0, 0, r.dk / 2, 120);
+  const shank = circle(0, 0, r.size / 2, 96);
+  const rHex = r.s / Math.sqrt(3);
+  const hex: V2[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (Math.PI / 3) * i;
+    hex.push([rHex * Math.cos(a), rHex * Math.sin(a)]);
+  }
+  const zHead = r.L;
+  mesh.addPlanar(shank, [], (p) => [p[0]!, p[1]!, 0], [0, 0, -1]);
+  mesh.addExtrudeWall(shank, 0, zHead, true);
+  mesh.addPlanar(head, [shank], (p) => [p[0]!, p[1]!, zHead], [0, 0, -1]);
+  mesh.addExtrudeWall(head, zHead, zHead + r.k, true);
+  mesh.addPlanar(head, [hex], (p) => [p[0]!, p[1]!, zHead + r.k], [0, 0, 1]);
+  mesh.addExtrudeWall(hex, zHead + r.k - r.t, zHead + r.k, false);
+  mesh.addPlanar(hex, [], (p) => [p[0]!, p[1]!, zHead + r.k - r.t], [0, 0, 1]);
+  const info = mesh.inspect();
+  const theoreticalVolumeMm3 =
+    (Math.PI / 4) * (r.dk ** 2 * r.k + r.size ** 2 * r.L) - (Math.sqrt(3) / 2) * r.s ** 2 * r.t;
+  const relErr = Math.abs(info.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+  if (relErr >= 0.002) throw new Error(`螺钉 M${r.size}×${r.L} 网格体积偏差 ${(relErr * 100).toFixed(3)}% 超限`);
+  const massKg = (info.volumeMm3 / 1000) * 7.85 / 1000;
+  return { mesh, info, theoreticalVolumeMm3, massKg };
+}
+
+export function buildScrewMeta(
+  r: ScrewCatalogRow,
+  built: Pick<ScrewBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const b = screwThreadLength(r);
+  const dimensions: DimensionSpec[] = [
+    { symbol: "d", label: "螺纹公称直径", value: r.size, unit: "mm" },
+    { symbol: "L", label: "公称长度", value: r.L, unit: "mm" },
+    { symbol: "P", label: "粗牙螺距", value: r.pitch, unit: "mm" },
+    { symbol: "b", label: "螺纹长度（建模段）", value: b, unit: "mm" },
+    { symbol: "dk", label: "头部直径", value: r.dk, unit: "mm" },
+    { symbol: "k", label: "头部高度", value: r.k, unit: "mm" },
+    { symbol: "s", label: "内六角对边宽度", value: r.s, unit: "mm" },
+    { symbol: "t", label: "内六角槽深度（最小值）", value: r.t, unit: "mm" },
+  ];
+  return {
+    schema_version: 1,
+    title: `M${r.size}×${r.L} 内六角圆柱头螺钉（GB/T 70.1）3D 模型`,
+    summary:
+      `按 GB/T 70.1-2008（ISO 4762:2004, MOD）内六角圆柱头螺钉建模：螺纹规格 M${r.size}（粗牙 P=${r.pitch} mm），` +
+      `公称长度 L=${r.L} mm，头部直径 dk=${r.dk} mm、头部高度 k=${r.k} mm、内六角对边 s=${r.s} mm、槽深 t=${r.t} mm（表列最小值），` +
+      `均取自 GB/T 70.1-2008 表 1 并经两个独立公开尺寸表交叉核准。` +
+      `螺杆按公称直径光杆简化（不建螺旋牙型），头部顶面开深度 ${r.t} mm 的正六角槽，外形 7 块面片逐边配对水密。` +
+      `体积 ${volCm3.toFixed(2)} cm³，按合金钢密度 7.85 g/cm³ 估算质量约 ${built.massKg.toFixed(4)} kg。`,
+    kind: "3d",
+    specs: {
+      standard_code: SCREW_FAMILY_701.standardCode,
+      part_type: "内六角圆柱头螺钉",
+      series: "粗牙普通螺纹（GB/T 193）",
+      nominal_size: `M${r.size}`,
+      material: "合金钢 10.9/12.9 级（参考，按需选型）",
+      dimensions,
+      notes:
+        `头部 dk/k/s/t 取自 GB/T 70.1-2008 表 1；螺纹基准长度 b=${SCREW_THREAD_B[r.size]} mm 为标准 l≤125 档表列值，` +
+        `本件 L=${r.L} mm ${r.L <= (SCREW_THREAD_B[r.size] ?? Infinity) ? "不大于 b，螺纹贯串全杆（建模段 b=L）" : "大于 b，建模螺纹段 b=" + b + " mm，其余为光杆"}。` +
+        `模型不建螺旋螺纹牙型与末端倒角，螺杆按公称直径光杆绘制；内六角槽按表列最小深度 t 开槽，实际成品槽深允差见标准表 1。` +
+        `性能等级 8.8/10.9/12.9 由订货选定，本模型几何相同，质量按合金钢 7.85 g/cm³ 估算。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，头部尺寸 dk=${r.dk}/k=${r.k}/s=${r.s}/t=${r.t} 取自 ${SCREW_FAMILY_701.tableRef}（M${r.size}×${r.L}）`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（几何尺寸源自国家标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/fasteners"],
+      tags: ["内六角螺钉", "圆柱头螺钉", "内六角圆柱头螺钉", `M${r.size}`, `M${r.size}x${r.L}`, "GB/T70.1", "紧固件", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}
+
+/* ===================== GB/T 1356-2001 标准直齿圆柱齿轮（GB/T 1357 模数）目录 ===================== */
+
+export interface GearCatalogRow {
+  /** 模数 m（GB/T 1357-2008 第 Ⅰ 系列），mm */
+  m: number;
+  /** 齿数 z（≥17 避免根切） */
+  z: number;
+  /** 轴孔直径 d0，mm（建模设定值，标准不规定） */
+  d0: number;
+  /** 齿宽 b，mm（建模设定值 6m，标准不规定） */
+  b: number;
+}
+
+export interface GearFamily {
+  id: "gear-1356";
+  standardCode: "GB/T 1356-2001 / GB/T 1357-2008";
+  tableRef: string;
+  rows: GearCatalogRow[];
+}
+
+/**
+ * 标准渐开线直齿圆柱齿轮 12 个规格：GB/T 1357-2008 第 Ⅰ 系列模数 m=1/2/3/4 × 齿数 z=20/28/36。
+ * 齿廓按 GB/T 1356-2001 标准基本齿条齿廓（压力角 α=20°，齿顶高系数 ha*=1，顶隙系数 c*=0.25）展成的精确渐开线；
+ * 分度圆 d=mz、齿顶圆 da=d+2m、齿根圆 df=d−2.5m 为标准定义的直接派生值。
+ * 轴孔 d0 与齿宽 b 为建模设定值（标准不规定），孔为光孔不含键槽；z≥17 保证标准齿不根切。
+ */
+export const GEAR_GB1356_ROWS: GearCatalogRow[] = [
+  { m: 1, z: 20, d0: 6, b: 6 },
+  { m: 1, z: 28, d0: 8, b: 6 },
+  { m: 1, z: 36, d0: 10, b: 6 },
+  { m: 2, z: 20, d0: 10, b: 12 },
+  { m: 2, z: 28, d0: 14, b: 12 },
+  { m: 2, z: 36, d0: 18, b: 12 },
+  { m: 3, z: 20, d0: 16, b: 18 },
+  { m: 3, z: 28, d0: 22, b: 18 },
+  { m: 3, z: 36, d0: 30, b: 18 },
+  { m: 4, z: 20, d0: 20, b: 24 },
+  { m: 4, z: 28, d0: 28, b: 24 },
+  { m: 4, z: 36, d0: 36, b: 24 },
+];
+
+export const SPUR_GEAR_FAMILY: GearFamily = {
+  id: "gear-1356",
+  standardCode: "GB/T 1356-2001 / GB/T 1357-2008",
+  tableRef: "GB/T 1356-2001 标准基本齿条齿廓（α=20°，ha*=1，c*=0.25）与 GB/T 1357-2008 第 Ⅰ 系列模数",
+  rows: GEAR_GB1356_ROWS,
+};
+
+export function gearSlug(r: GearCatalogRow): string {
+  return `gear-m${r.m}-z${r.z}-spur`;
+}
+
+export function gearPitchDiameter(r: GearCatalogRow): number {
+  return r.m * r.z;
+}
+
+export function gearTipDiameter(r: GearCatalogRow): number {
+  return gearPitchDiameter(r) + 2 * r.m;
+}
+
+export function gearRootDiameter(r: GearCatalogRow): number {
+  return gearPitchDiameter(r) - 2.5 * r.m;
+}
+
+/** GB/T 1357-2008 第 Ⅰ 系列标准模数（常用段）。 */
+export const GEAR_FIRST_SERIES_MODULES: readonly number[] = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+function polygonArea2D(pts: V2[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]!;
+    const [x2, y2] = pts[(i + 1) % pts.length]!;
+    s += x1 * y2 - x2 * y1;
+  }
+  return s / 2;
+}
+
+const GEAR_PRESSURE_ANGLE = (20 * Math.PI) / 180;
+
+function gearInv(a: number): number {
+  return Math.tan(a) - a;
+}
+
+/**
+ * 齿轮在半径 r 处的半齿厚角 ψ(r)（弧度）：由分度圆半齿厚角 π/(2z) 与渐开线函数 inv 推得
+ * ψ(r) = π/(2z) + inv(α) − inv(α_r)，其中 α_r = acos(rb/r)；r ≤ 基圆 rb 时齿廓为径向线，ψ 取基圆处常值。
+ */
+export function gearHalfToothAngle(m: number, z: number, r: number): number {
+  const rp = (m * z) / 2;
+  const rb = rp * Math.cos(GEAR_PRESSURE_ANGLE);
+  const psiP = Math.PI / (2 * z);
+  if (r <= rb) return psiP + gearInv(GEAR_PRESSURE_ANGLE);
+  return psiP + gearInv(GEAR_PRESSURE_ANGLE) - gearInv(Math.acos(rb / r));
+}
+
+/**
+ * 标准渐开线直齿轮端面齿廓多边形（CCW，齿 0 中心对准 x 正方向）：
+ * 每颗齿由基圆/根圆到齿顶的渐开线左右 flank、齿顶圆弧与齿根圆弧组成；
+ * 根圆低于基圆段（z < 41.5 时）按径向线近似（标准齿根过渡圆角不建）。
+ */
+export function spurGearOutline(m: number, z: number): V2[] {
+  const rp = (m * z) / 2;
+  const rb = rp * Math.cos(GEAR_PRESSURE_ANGLE);
+  const ra = rp + m;
+  const rf = rp - 1.25 * m;
+  const flankRs: number[] = [];
+  if (rf < rb - 1e-9) flankRs.push(rf, rb);
+  // 渐开线段采样到 ra 的 80% 截止，齿顶圆弧端点单独提供 ra 顶点，避免与 flank 端点重复
+  for (let i = 1; i <= 4; i++) flankRs.push(rb + ((ra - rb) * i * 0.8) / 4);
+  const pts: V2[] = [];
+  for (let i = 0; i < z; i++) {
+    const c = (2 * Math.PI * i) / z;
+    const psiRf = gearHalfToothAngle(m, z, rf);
+    const psiRa = gearHalfToothAngle(m, z, ra);
+    for (const r of flankRs) {
+      const psi = gearHalfToothAngle(m, z, r);
+      pts.push([r * Math.cos(c - psi), r * Math.sin(c - psi)]);
+    }
+    for (let k = 0; k <= 2; k++) {
+      const a = c - psiRa + ((2 * psiRa) * k) / 2;
+      pts.push([ra * Math.cos(a), ra * Math.sin(a)]);
+    }
+    for (const r of [...flankRs].reverse()) {
+      const psi = gearHalfToothAngle(m, z, r);
+      pts.push([r * Math.cos(c + psi), r * Math.sin(c + psi)]);
+    }
+    const aNext = c + (2 * Math.PI) / z - psiRf;
+    const aMid = (c + psiRf + aNext) / 2;
+    pts.push([rf * Math.cos(aMid), rf * Math.sin(aMid)]);
+  }
+  return pts;
+}
+
+export function validateGearRow(r: GearCatalogRow): string[] {
+  const errors: string[] = [];
+  for (const [k, v] of [["m", r.m], ["z", r.z], ["d0", r.d0], ["b", r.b]] as const) {
+    if (!Number.isFinite(v) || v <= 0) errors.push(`${k} 必须为正有限数（当前 ${v}）`);
+  }
+  if (errors.length > 0) return errors;
+  if (!Number.isInteger(r.z)) errors.push(`齿数 z=${r.z} 必须为整数`);
+  if (r.z < 17) errors.push(`齿数 z=${r.z} 小于 17，标准齿廓会发生根切`);
+  if (!GEAR_FIRST_SERIES_MODULES.includes(r.m)) errors.push(`模数 m=${r.m} 不在 GB/T 1357 第 Ⅰ 系列内`);
+  const wall = gearRootDiameter(r) / 2 - r.d0 / 2;
+  if (wall < 4) errors.push(`轴孔 d0=${r.d0} 相对齿根圆 ${gearRootDiameter(r)} mm 壁厚仅 ${wall.toFixed(2)} mm（需 ≥ 4 mm）`);
+  if (r.b < 4 || r.b > 12 * r.m) errors.push(`齿宽 b=${r.b} 超出合理区间 [4, 12m=${12 * r.m}]`);
+  if (r.d0 / 2 >= gearRootDiameter(r) / 2) errors.push(`轴孔 d0=${r.d0} 不应大于等于齿根圆直径 ${gearRootDiameter(r)} mm`);
+  return errors;
+}
+
+export interface GearBuildResult {
+  mesh: MeshBuilder;
+  info: { volumeMm3: number; bbox: [number, number, number]; min: [number, number, number]; max: [number, number, number]; polyCount: number };
+  theoreticalVolumeMm3: number;
+  massKg: number;
+}
+
+/** 直齿轮建模：端面渐开线齿廓多边形沿 z 向拉伸齿宽 b、轴孔开光孔，体积与（齿廓面积−孔面积）×b 解析值比对卡 0.1%。 */
+export function buildGearMesh(r: GearCatalogRow): GearBuildResult {
+  const errors = validateGearRow(r);
+  if (errors.length > 0) throw new Error(`齿轮尺寸表校验失败（m=${r.m} z=${r.z}）：${errors.join("；")}`);
+  const outline = spurGearOutline(r.m, r.z);
+  const bore = circle(0, 0, r.d0 / 2, 96);
+  const mesh = new MeshBuilder();
+  mesh.addPrism(outline, [bore], 0, r.b);
+  const info = mesh.inspect();
+  const theoreticalVolumeMm3 = (polygonArea2D(outline) - polygonArea2D(bore)) * r.b;
+  const relErr = Math.abs(info.volumeMm3 - theoreticalVolumeMm3) / theoreticalVolumeMm3;
+  if (relErr >= 0.001) throw new Error(`齿轮 m=${r.m} z=${r.z} 网格体积偏差 ${(relErr * 100).toFixed(3)}% 超限`);
+  const massKg = (info.volumeMm3 / 1000) * 7.85 / 1000;
+  return { mesh, info, theoreticalVolumeMm3, massKg };
+}
+
+export function buildGearMeta(
+  r: GearCatalogRow,
+  built: Pick<GearBuildResult, "info" | "massKg">,
+  stlFile: string,
+  sha256: string,
+  byteSize: number,
+): MetaJson {
+  const d = gearPitchDiameter(r);
+  const da = gearTipDiameter(r);
+  const df = gearRootDiameter(r);
+  const volCm3 = built.info.volumeMm3 / 1000;
+  const dimensions: DimensionSpec[] = [
+    { symbol: "m", label: "模数（第 Ⅰ 系列）", value: r.m, unit: "mm" },
+    { symbol: "z", label: "齿数", value: r.z, unit: "" },
+    { symbol: "d", label: "分度圆直径", value: d, unit: "mm" },
+    { symbol: "da", label: "齿顶圆直径", value: da, unit: "mm" },
+    { symbol: "df", label: "齿根圆直径", value: df, unit: "mm" },
+    { symbol: "b", label: "齿宽（建模设定值）", value: r.b, unit: "mm" },
+    { symbol: "d0", label: "轴孔直径（光孔）", value: r.d0, unit: "mm" },
+    { symbol: "alpha", label: "压力角 α", value: "20°", unit: "" },
+  ];
+  return {
+    schema_version: 1,
+    title: `直齿圆柱齿轮 m=${r.m} z=${r.z}（GB/T 1356 标准齿廓）3D 模型`,
+    summary:
+      `按 GB/T 1356-2001 标准基本齿条齿廓（压力角 α=20°，齿顶高系数 ha*=1，顶隙系数 c*=0.25）展成的渐开线直齿圆柱齿轮：` +
+      `模数 m=${r.m} mm（GB/T 1357-2008 第 Ⅰ 系列）、齿数 z=${r.z}（≥17 不根切）、分度圆 d=${d} mm、齿顶圆 da=${da} mm、齿根圆 df=${df} mm。` +
+      `齿廓左右 flank 为自基圆展成的精确渐开线，齿顶/齿根以圆弧封闭，沿轴向拉伸齿宽 b=${r.b} mm，轴孔 φ${r.d0} mm 光孔。` +
+      `体积 ${volCm3.toFixed(2)} cm³，按 45 钢密度 7.85 g/cm³ 估算质量约 ${built.massKg.toFixed(4)} kg。`,
+    kind: "3d",
+    specs: {
+      standard_code: SPUR_GEAR_FAMILY.standardCode,
+      part_type: "直齿圆柱齿轮",
+      series: "标准直齿（α=20°，ha*=1，c*=0.25）",
+      nominal_size: `m${r.m}-z${r.z}`,
+      material: "45 钢（参考）",
+      dimensions,
+      notes:
+        `分度圆 d=mz=${d} mm、齿顶圆 da=d+2m=${da} mm、齿根圆 df=d−2.5m=${df} mm 为 GB/T 1356-2001 标准齿廓的定义派生值；` +
+        `齿根过渡圆角与顶隙未建（齿根圆与齿廓径向段直交），轴孔为光孔不含键槽。` +
+        `齿宽 b=${r.b} mm（6m）与轴孔 d0=${r.d0} mm 为建模设定值，GB/T 1356/1357 不规定齿宽与轴孔，工程选型按强度设计另行确定。`,
+    },
+    source: {
+      statement: `自产参数化解析建模，齿廓按 ${SPUR_GEAR_FAMILY.tableRef}（m=${r.m}、z=${r.z}）展成`,
+      origin: "self",
+      author: "UISUM",
+    },
+    license: {
+      statement: "CC0-1.0 公有领域奉献（齿廓几何源自国家标准公开参数）",
+      spdx: "CC0-1.0",
+      attribution_required: false,
+    },
+    formats: [
+      {
+        format: "stl",
+        file: stlFile,
+        software: "UISUM Parametric CAD (TypeScript + earcut)",
+        software_version: "1.0.0",
+        sha256,
+        byte_size: byteSize,
+      },
+    ],
+    units: "mm",
+    geometry: { poly_count: built.info.polyCount, bbox: built.info.bbox, is_watertight: true, is_printable: true },
+    classification: {
+      categories: ["mechanical/gears"],
+      tags: ["直齿轮", "圆柱齿轮", "渐开线齿轮", `m${r.m}`, `z${r.z}齿`, "GB/T1356", "齿轮传动", "stl"],
+    },
+    previews: {
+      turntable: [1, 2, 3, 4].map((slot) => ({ file: `previews/turntable_${slot}.webp`, width: 400, height: 400, bytes: 1024 })),
+    },
+  };
+}

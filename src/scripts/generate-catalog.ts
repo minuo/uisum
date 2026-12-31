@@ -8,10 +8,12 @@
  * - bearing-276（兼容别名 gbt276-bearing）：GB/T 276-2013 02 系列深沟球轴承 6201–6210 共 10 档
  * - elbow-12459（兼容别名 gbt12459-elbow）：GB/T 12459-2017 Ⅰ系列 90° LR 弯头 DN15–DN200 共 12 档
  * - gasket-pn10 / gasket-pn16 / gasket-pn25（组合别名 gaskets）：HG/T 20606-2009 RF 非金属平垫片（各 DN10–DN300 15 档）
+ * - screw-701（兼容别名 gbt701-screw）：GB/T 70.1-2008 内六角圆柱头螺钉 M6–M16 × 4 常用长度共 20 档
+ * - gear-1356（兼容别名 gbt1356-gear）：GB/T 1356-2001 标准齿廓直齿圆柱齿轮 m=1/2/3/4 × z=20/28/36 共 12 档
  * - all：以上全部（无 --rebuild 时已上架自动跳过，只补缺）
  *
  * 其他参数：
- *   --dn 15,65     按公称尺寸数字过滤（法兰/弯头按 DN，螺母按 M 值，轴承按型号数字如 6204）
+ *   --dn 15,65     按公称尺寸数字过滤（法兰/弯头/垫片按 DN，螺母按 M 值，轴承按型号数字如 6204，螺钉按 M 值，齿轮按模数）
  *   --rebuild      对已上架同 slug 资源先下架再换包重建（保持原 ID/slug 不变）
  *   --dry-run      仅本地建模、水密/体积/schema 自检，不写库不上传
  *
@@ -34,26 +36,36 @@ import {
   FLANGE_FAMILIES,
   GASKET_FAMILIES,
   NUT_FAMILY_6170,
+  SCREW_FAMILY_701,
+  SPUR_GEAR_FAMILY,
   bearingSlug,
   buildDeepGrooveBearingMesh,
   buildDeepGrooveBearingMeta,
   buildElbowMesh,
   buildElbowMeta,
+  buildGearMesh,
+  buildGearMeta,
   buildGasketMesh,
   buildGasketMeta,
   buildHexNutMesh,
   buildHexNutMeta,
   buildPlFlangeMesh,
   buildPlFlangeMeta,
+  buildScrewMesh,
+  buildScrewMeta,
   elbowSlug,
   flangeSlug,
   gasketSlug,
+  gearSlug,
   nutSlug,
+  screwSlug,
   validateBearingRow,
   validateElbowRow,
   validateFlangeRow,
   validateGasketRow,
+  validateGearRow,
   validateNutRow,
+  validateScrewRow,
 } from "../lib/standard-catalog";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 
@@ -136,16 +148,42 @@ function allCatalogJobs(): CatalogJob[] {
       });
     }
   }
+  for (const r of SCREW_FAMILY_701.rows) {
+    jobs.push({
+      family: SCREW_FAMILY_701.id,
+      slug: screwSlug(r),
+      dn: r.size,
+      validate: () => validateScrewRow(r),
+      build: () => {
+        const b = buildScrewMesh(r);
+        return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildScrewMeta(r, b, f, sha, bytes) };
+      },
+    });
+  }
+  for (const r of SPUR_GEAR_FAMILY.rows) {
+    jobs.push({
+      family: SPUR_GEAR_FAMILY.id,
+      slug: gearSlug(r),
+      dn: r.m,
+      validate: () => validateGearRow(r),
+      build: () => {
+        const b = buildGearMesh(r);
+        return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildGearMeta(r, b, f, sha, bytes) };
+      },
+    });
+  }
   return jobs;
 }
 
 function parseFamilies(raw: string): Set<string> | null {
   if (raw === "all") return null;
-  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459", "gasket-pn10", "gasket-pn16", "gasket-pn25"]);
+  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459", "gasket-pn10", "gasket-pn16", "gasket-pn25", "screw-701", "gear-1356"]);
   const aliases: Record<string, string> = {
     "gbt6170-nut": "nut-6170",
     "gbt276-bearing": "bearing-276",
     "gbt12459-elbow": "elbow-12459",
+    "gbt701-screw": "screw-701",
+    "gbt1356-gear": "gear-1356",
   };
   const groups: Record<string, string[]> = {
     gaskets: ["gasket-pn10", "gasket-pn16", "gasket-pn25"],
@@ -158,7 +196,7 @@ function parseFamilies(raw: string): Set<string> | null {
     }
     const mapped = aliases[token] ?? token;
     const norm = valid.has(mapped) ? mapped : `pl-${mapped}`;
-    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / gasket-pn10 / gasket-pn16 / gasket-pn25 / gaskets / all`);
+    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / gasket-pn10 / gasket-pn16 / gasket-pn25 / screw-701 / gear-1356 / gaskets / all`);
     out.add(norm);
   }
   return out.size > 0 ? out : null;
