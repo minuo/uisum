@@ -71,10 +71,14 @@
   }
   .links a.secondary { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); }
 
-  main { padding: 16px 22px 12px; }
-  .grid { display: grid; gap: 14px; margin-bottom: 14px; }
-  .g2 { grid-template-columns: 1.05fr 1fr; }
-  .g2b { grid-template-columns: 1fr 1.08fr; }
+  main { padding: 16px 22px 12px; display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; }
+  .pcol { display: contents; }
+  main .pcol:nth-child(1) .card:nth-child(1) { grid-column: 1; grid-row: 1; align-self: start; }
+  main .pcol:nth-child(2) .card:nth-child(1) { grid-column: 2; grid-row: 1; }
+  main .pcol:nth-child(2) .card:nth-child(2) { grid-column: 1; grid-row: 2; align-self: start; }
+  main .pcol:nth-child(1) .card:nth-child(2) { grid-column: 2; grid-row: 2; }
+  main .pcol:nth-child(3) .card:nth-child(1) { grid-column: 1 / -1; grid-row: 3; }
+  main .pcol:nth-child(3) .card:nth-child(2) { grid-column: 1 / -1; grid-row: 4; }
   .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
   .card-h {
     display: flex; align-items: center; justify-content: space-between;
@@ -136,34 +140,51 @@
   }
 
   @media (max-width: 980px) {
-    .g2, .g2b { grid-template-columns: 1fr; }
+    main { grid-template-columns: 1fr; }
+    main .pcol .card { grid-column: 1 / -1 !important; grid-row: auto !important; }
     .rules { grid-template-columns: 1fr 1fr; }
     .layers { grid-template-columns: 1fr 1fr; }
   }
 
-  @page { size: A4 landscape; margin: 8mm; }
+  @page { size: A4 landscape; margin: 7mm; }
   @media print {
-    body { background: #fff; font-size: 10.5px; }
+    body { background: #fff; font-size: 9.5px; line-height: 1.36; }
     .page { margin: 0; border: none; box-shadow: none; border-radius: 0; max-width: none; }
-    header { padding: 10px 16px; background: #0b5a2b !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    header h1 { font-size: 18px; }
-    main { padding: 10px 12px 6px; }
-    .grid { gap: 9px; margin-bottom: 9px; }
-    .card { break-inside: avoid; }
-    .card-h { padding: 5px 10px; font-size: 12px; background: #f6f8fa !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .card-b { padding: 7px 10px; }
-    th, td { padding: 3px 6px; font-size: 10px; }
-    .cmd { background: #f4f6f8 !important; color: #111827 !important; border: 1px solid #d1d5db; margin-bottom: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .cmd pre { padding: 3px 10px 6px; font-size: 9.5px; color: #111827; }
+    header { padding: 5px 12px; background: #0b5a2b !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    header h1 { font-size: 15px; }
+    header h1 span { font-size: 12px !important; }
+    header .sub { font-size: 9.5px; margin-top: 2px; }
+    .badges { margin-top: 3px; gap: 5px; }
+    .badge { font-size: 9px; padding: 0 6px; }
+    .links a { font-size: 10px; padding: 5px 10px; }
+    .badges { display: none; }
+    main { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr); align-items: start; column-gap: 7px; padding: 5px 8px 2px; }
+    .pcol { display: flex; flex-direction: column; }
+    .card { break-inside: avoid; flex-shrink: 0; margin-bottom: 4px; border-radius: 6px; }
+    .card-h { padding: 3px 7px; font-size: 10px; line-height: 1.3; background: #f6f8fa !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .card-h .tag { font-size: 8.5px; padding: 0 5px; }
+    .card-b { padding: 5px 7px; }
+    .arch-wrap svg { height: 58px; }
+    th, td { padding: 2px 4px; font-size: 8.6px; line-height: 1.28; }
+    code, .mono { font-size: .95em; }
+    td code { padding: 0 2px; word-break: normal; overflow-wrap: break-word; }
+    .note { font-size: 8.8px; line-height: 1.32; }
+    .cmd { background: #f4f6f8 !important; color: #111827 !important; border: 1px solid #d1d5db; margin-bottom: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; border-radius: 4px; }
+    .cmd pre { padding: 2px 5px 3px; font-size: 8.2px; line-height: 1.3; color: #111827; white-space: pre-wrap; word-break: break-all; }
     .cmd-label { display: none; }
-    .cmd .cm { color: #6b7280; }
     .copy-btn { display: none; }
-    .steps li { margin-bottom: 4px; }
-    .rules { grid-template-columns: repeat(3, 1fr); gap: 5px; }
-    .rule { background: #fff7ed !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 9.8px; padding: 4px 7px; }
-    .layers { gap: 5px; margin-bottom: 6px; }
-    .layer { font-size: 9.5px; padding: 4px 6px; }
-    footer { padding: 6px 12px 8px; font-size: 9.5px; }
+    .steps { margin-bottom: 5px; }
+    .steps li { padding-left: 20px; margin-bottom: 3px; }
+    .steps .num { width: 15px; height: 15px; font-size: 9px; }
+    .steps .st-title { font-size: 9.5px; margin-bottom: 1px; }
+    .rules { grid-template-columns: 1fr; gap: 3px; }
+    .rule { background: #fff7ed !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 8.8px; line-height: 1.3; padding: 3px 6px; }
+    .rule b { font-size: 9px; display: inline; margin-right: 4px; }
+    .layers { grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 4px; }
+    .pcol:nth-child(3) table { table-layout: fixed; }
+    .layer { font-size: 8.3px; line-height: 1.25; padding: 3px 4px; }
+    .layer b { font-size: 8.8px; }
+    footer { padding: 4px 10px 5px; font-size: 8.5px; }
   }
 </style>
 </head>
@@ -187,9 +208,8 @@
   </header>
 
   <main>
-    <div class="grid g2">
-      <!-- 左：架构与端口 -->
-      <section class="card">
+    <div class="pcol">
+<section class="card">
         <div class="card-h"><span>1. 容器架构与端口隔离（全部仅绑回环 127.0.0.1）</span><span class="tag">与本地栈不冲突</span></div>
         <div class="card-b">
           <div class="arch-wrap">
@@ -232,10 +252,33 @@
           <div class="note" style="margin-top:6px">PG 账号/库：<code>uisum</code> / <code>uisum_docker_pw</code> / <code>uisum</code>；数据持久化在命名卷 <code>uisum-docker_pg_data</code>、<code>uisum-docker_redis_data</code>。开发 Token 与本地一致：<code>replace-with-admin-token</code> / <code>replace-with-csrf-token</code>。</div>
         </div>
       </section>
+<section class="card">
+        <div class="card-h"><span>4. 对 Docker 栈跑完整 P0 集成验证（285 项断言）</span><span class="tag">实测通过</span></div>
+        <div class="card-b">
+          <div class="cmd">
+            <div class="cmd-label"><span>环境变量指向 Docker 端口与存储目录，不污染 .env.local</span><button class="copy-btn" data-copy="verify">复制</button></div>
+            <pre id="cmd-verify">env DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
+    REDIS_URL="redis://127.0.0.1:56379" \
+    PUBLIC_BASE_URL="http://localhost:3100" \
+    VERIFY_BASE_URL="http://localhost:3100" \
+    STORAGE_LOCAL_DIR="$PWD/.data/docker-storage" \
+    pnpm verify:p0</pre>
+          </div>
+          <div class="note" style="margin-bottom:10px">验证脚本会在 Docker 库临时创建并发布 1 个测试资源（实测由 <b>worker 容器</b>真实处理），跑完自动删除并恢复原货架数量。下载接口需带浏览 Cookie，裸 curl 会被防刷主体校验拦截（符合设计）。</div>
 
-      <!-- 右：日常运维 -->
-      <section class="card">
-        <div class="card-h"><span>2. 日常运维速查（在项目根目录执行）</span><span class="tag">点击复制</span></div>
+          <div class="layers">
+            <div class="layer"><b>deps</b>pnpm install --frozen-lockfile，含 devDeps 的 tsx，npm 走 npmmirror</div>
+            <div class="layer"><b>builder</b>prisma generate + pnpm build；内置构建期占位 env</div>
+            <div class="layer"><b>runner (web)</b>Next standalone 直接 node server.js；另拷 .next/static 与 config/</div>
+            <div class="layer"><b>worker</b>完整依赖 + prisma generate，跑 tsx src/worker/index.ts</div>
+          </div>
+          <div class="note">基础镜像统一 <code>node:22-bookworm-slim</code> + <code>openssl</code>（Debian glibc 保证 Prisma 6 引擎 ABI 一致）。Prisma 查询引擎已由 Next standalone 自动追踪打包，无需手工 COPY。</div>
+        </div>
+      </section>
+    </div>
+    <div class="pcol">
+<section class="card">
+        <div class="card-h"><span>2. 日常运维速查（在项目根目录执行）</span><span class="tag">命令速查</span></div>
         <div class="card-b">
           <div class="cmd">
             <div class="cmd-label"><span>代码更新后重建并重启全栈（本地代码改动不会自动同步进镜像）</span><button class="copy-btn" data-copy="up">复制</button></div>
@@ -262,11 +305,7 @@ rm -rf .data/docker-storage</pre>
           <div class="note"><strong>管理后台登录：</strong>打开 <code>http://localhost:3100/admin/</code>，输入 API Token 与 CSRF Token（同上）。上传包经 Web 接收后由 <b>worker 容器</b>完成 9 步校验与 WebP 预览生成。</div>
         </div>
       </section>
-    </div>
-
-    <div class="grid g2b">
-      <!-- 左：首次部署与数据迁移 -->
-      <section class="card">
+<section class="card">
         <div class="card-h"><span>3. 首次冷启动与货架数据迁入（本次已导入 122 个资源）</span><span class="tag">幂等</span></div>
         <div class="card-b">
           <ol class="steps">
@@ -296,35 +335,9 @@ DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=pu
           <div class="note">导入脚本幂等：<code>assets</code> 表非空则直接跳过，不会覆盖 Docker 内已有资产。顺序：先起 <code>postgres</code>（或已 initdb）再执行第 2～4 步；全新部署无本地库数据时跳过第 2～3 步即可。</div>
         </div>
       </section>
-
-      <!-- 右：验证与镜像分层 -->
-      <section class="card">
-        <div class="card-h"><span>4. 对 Docker 栈跑完整 P0 集成验证（285 项断言）</span><span class="tag">实测通过</span></div>
-        <div class="card-b">
-          <div class="cmd">
-            <div class="cmd-label"><span>环境变量指向 Docker 端口与存储目录，不污染 .env.local</span><button class="copy-btn" data-copy="verify">复制</button></div>
-            <pre id="cmd-verify">env DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=public" \
-    REDIS_URL="redis://127.0.0.1:56379" \
-    PUBLIC_BASE_URL="http://localhost:3100" \
-    VERIFY_BASE_URL="http://localhost:3100" \
-    STORAGE_LOCAL_DIR="$PWD/.data/docker-storage" \
-    pnpm verify:p0</pre>
-          </div>
-          <div class="note" style="margin-bottom:10px">验证脚本会在 Docker 库临时创建并发布 1 个测试资源（实测由 <b>worker 容器</b>真实处理），跑完自动删除并恢复原货架数量。下载接口需带浏览 Cookie，裸 curl 会被防刷主体校验拦截（符合设计）。</div>
-
-          <div class="layers">
-            <div class="layer"><b>deps</b>pnpm install --frozen-lockfile，含 devDeps 的 tsx，npm 走 npmmirror</div>
-            <div class="layer"><b>builder</b>prisma generate + pnpm build；内置构建期占位 env</div>
-            <div class="layer"><b>runner (web)</b>Next standalone 直接 node server.js；另拷 .next/static 与 config/</div>
-            <div class="layer"><b>worker</b>完整依赖 + prisma generate，跑 tsx src/worker/index.ts</div>
-          </div>
-          <div class="note">基础镜像统一 <code>node:22-bookworm-slim</code> + <code>openssl</code>（Debian glibc 保证 Prisma 6 引擎 ABI 一致）。Prisma 查询引擎已由 Next standalone 自动追踪打包，无需手工 COPY。</div>
-        </div>
-      </section>
     </div>
-
-    <!-- 红线 -->
-    <section class="card" style="margin-bottom:14px">
+    <div class="pcol">
+<section class="card full" style="margin-bottom:0">
       <div class="card-h"><span>5. 六条部署红线（违反任意一条会导致本地脚本串库或运行期报错）</span></div>
       <div class="card-b">
         <div class="rules">
@@ -337,13 +350,11 @@ DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=pu
         </div>
       </div>
     </section>
-
-    <!-- 排障表 -->
-    <section class="card">
+<section class="card full">
       <div class="card-h"><span>6. 本次部署实测踩坑与故障排查对照表</span><span class="tag">已验证修复</span></div>
       <div class="card-b">
         <table>
-          <thead><tr><th style="width:31%">现象 / 报错</th><th style="width:25%">根因</th><th>修复方法（可直接执行或照此检查）</th></tr></thead>
+          <colgroup><col style="width:31%"><col style="width:25%"><col style="width:44%"></colgroup><thead><tr><th>现象 / 报错</th><th>根因</th><th>修复方法（可直接执行或照此检查）</th></tr></thead>
           <tbody>
             <tr>
               <td>拉镜像报 <code>proxyconnect ... 192.168.5.2:xxxx connection refused</code></td>
@@ -374,7 +385,8 @@ DATABASE_URL="postgresql://uisum:uisum_docker_pw@127.0.0.1:55432/uisum?schema=pu
         </table>
       </div>
     </section>
-  </main>
+    </div>
+  </main>  </main>
 
   <footer>
     <span>部署文件：<code>Dockerfile</code> · <code>.dockerignore</code> · <code>compose.app.yaml</code>（原 <code>compose.yaml</code> 仅为本地开发依赖栈，勿混用）</span>
