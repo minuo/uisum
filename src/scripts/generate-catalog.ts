@@ -10,6 +10,7 @@
  * - gasket-pn10 / gasket-pn16 / gasket-pn25（组合别名 gaskets）：HG/T 20606-2009 RF 非金属平垫片（各 DN10–DN300 15 档）
  * - screw-701（兼容别名 gbt701-screw）：GB/T 70.1-2008 内六角圆柱头螺钉 M6–M16 × 4 常用长度共 20 档
  * - gear-1356（兼容别名 gbt1356-gear）：GB/T 1356-2001 标准齿廓直齿圆柱齿轮 m=1/2/3/4 × z=20/28/36 共 12 档
+ * - spring-2089（兼容别名 gbt2089-spring）：GB/T 2089-2009 YA 型压缩弹簧 9 组 (d,D) × n=2.5/4.5/6.5 共 27 档
  * - all：以上全部（无 --rebuild 时已上架自动跳过，只补缺）
  *
  * 其他参数：
@@ -38,6 +39,7 @@ import {
   NUT_FAMILY_6170,
   SCREW_FAMILY_701,
   SPUR_GEAR_FAMILY,
+  SPRING_FAMILY_2089,
   bearingSlug,
   buildDeepGrooveBearingMesh,
   buildDeepGrooveBearingMeta,
@@ -53,12 +55,15 @@ import {
   buildPlFlangeMeta,
   buildScrewMesh,
   buildScrewMeta,
+  buildSpringMesh,
+  buildSpringMeta,
   elbowSlug,
   flangeSlug,
   gasketSlug,
   gearSlug,
   nutSlug,
   screwSlug,
+  springSlug,
   validateBearingRow,
   validateElbowRow,
   validateFlangeRow,
@@ -66,6 +71,7 @@ import {
   validateGearRow,
   validateNutRow,
   validateScrewRow,
+  validateSpringRow,
 } from "../lib/standard-catalog";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 
@@ -172,18 +178,31 @@ function allCatalogJobs(): CatalogJob[] {
       },
     });
   }
+  for (const r of SPRING_FAMILY_2089.rows) {
+    jobs.push({
+      family: SPRING_FAMILY_2089.id,
+      slug: springSlug(r),
+      dn: r.d,
+      validate: () => validateSpringRow(r),
+      build: () => {
+        const b = buildSpringMesh(r);
+        return { mesh: b.mesh, info: b.info, meta: (f, sha, bytes) => buildSpringMeta(r, b, f, sha, bytes) };
+      },
+    });
+  }
   return jobs;
 }
 
 function parseFamilies(raw: string): Set<string> | null {
   if (raw === "all") return null;
-  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459", "gasket-pn10", "gasket-pn16", "gasket-pn25", "screw-701", "gear-1356"]);
+  const valid = new Set(["pl-pn10", "pl-pn16", "pl-pn25", "nut-6170", "bearing-276", "elbow-12459", "gasket-pn10", "gasket-pn16", "gasket-pn25", "screw-701", "gear-1356", "spring-2089"]);
   const aliases: Record<string, string> = {
     "gbt6170-nut": "nut-6170",
     "gbt276-bearing": "bearing-276",
     "gbt12459-elbow": "elbow-12459",
     "gbt701-screw": "screw-701",
     "gbt1356-gear": "gear-1356",
+    "gbt2089-spring": "spring-2089",
   };
   const groups: Record<string, string[]> = {
     gaskets: ["gasket-pn10", "gasket-pn16", "gasket-pn25"],
@@ -196,7 +215,7 @@ function parseFamilies(raw: string): Set<string> | null {
     }
     const mapped = aliases[token] ?? token;
     const norm = valid.has(mapped) ? mapped : `pl-${mapped}`;
-    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / gasket-pn10 / gasket-pn16 / gasket-pn25 / screw-701 / gear-1356 / gaskets / all`);
+    if (!valid.has(norm)) throw new Error(`不支持的系列 ${token}，可选 pl-pn10 / pl-pn16 / pl-pn25 / nut-6170 / bearing-276 / elbow-12459 / gasket-pn10 / gasket-pn16 / gasket-pn25 / screw-701 / gear-1356 / spring-2089 / gaskets / all`);
     out.add(norm);
   }
   return out.size > 0 ? out : null;

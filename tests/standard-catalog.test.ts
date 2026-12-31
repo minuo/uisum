@@ -10,6 +10,7 @@ import {
   buildPlFlangeMesh,
   buildPlFlangeMeta,
   buildScrewMesh,
+  buildSpringMesh,
   flangePlateThickness,
   flangeSlug,
   flangeTheoreticalVolumeMm3,
@@ -19,6 +20,12 @@ import {
   gearSlug,
   gearTipDiameter,
   nutMinorDiameter,
+  springMassCalcG,
+  springRateCalc,
+  springSlug,
+  springSpecLabel,
+  springTotalCoils,
+  springUniformPitch,
   nutSlug,
   spurGearOutline,
   screwSlug,
@@ -27,7 +34,13 @@ import {
   validateGearRow,
   validateNutRow,
   validateScrewRow,
+  validateSpringRow,
+  SPRING_FAMILY_2089,
 } from "../src/lib/standard-catalog";
+
+const SPRING_ROWS = () => SPRING_FAMILY_2089.rows;
+
+
 
 function shoelace(pts: ReadonlyArray<readonly [number, number]>): number {
   let acc = 0;
@@ -358,5 +371,51 @@ describe("GB/T 1356-2001 标准直齿圆柱齿轮目录", () => {
     expect(validateGearRow({ m: 2.75, z: 20, d0: 10, b: 12 })[0]).toContain("第 Ⅰ 系列");
     expect(validateGearRow({ m: 4, z: 20, d0: 63, b: 24 })[0]).toContain("壁厚");
     expect(validateGearRow({ m: 2, z: 20, d0: 10, b: 30 })[0]).toContain("齿宽");
+  });
+});
+
+describe("GB/T 2089-2009 YA 型圆柱螺旋压缩弹簧目录", () => {
+  it("9 组 (d,D) × n=2.5/4.5/6.5 共 27 档，表值通过刚度/质量公式交叉校验且 slug 唯一", () => {
+    expect(SPRING_ROWS()).toHaveLength(27);
+    const seen = new Set<string>();
+    for (const r of SPRING_ROWS()) {
+      expect(validateSpringRow(r)).toEqual([]);
+      expect(springSlug(r)).toMatch(/^spring-ya-[\dp]+x\d+-n(25|45|65)$/);
+      seen.add(springSlug(r));
+      expect(springTotalCoils(r)).toBe(r.n + 2);
+      // 表值与公式：刚度（容纳 0.5 显示取整）、质量（3%）
+      const Fcalc = springRateCalc(r);
+      expect(Math.abs(r.F - Fcalc)).toBeLessThanOrEqual(Math.max(0.51, 0.02 * Fcalc));
+      expect(Math.abs(r.mG - springMassCalcG(r)) / springMassCalcG(r)).toBeLessThan(0.03);
+      // 几何不变量
+      expect(springUniformPitch(r)).toBeGreaterThan(r.d);
+      expect(r.H0).toBeGreaterThan(springTotalCoils(r) * r.d);
+    }
+    expect(seen.size).toBe(27);
+    // 关键标准值抽查
+    const s320 = SPRING_ROWS().find((r) => r.d === 3 && r.D === 20 && r.n === 4.5)!;
+    expect(s320.H0).toBe(38);
+    expect(s320.F).toBe(22);
+    expect(springSpecLabel(s320)).toBe("YA 3×20×38");
+  });
+
+  it("网格水密、bbox=(D+d)×(D+d)×H0、体积与离散理论值差 <1.5%", () => {
+    for (const r of SPRING_ROWS()) {
+      const built = buildSpringMesh(r);
+      expect(built.info.bbox[0]).toBeCloseTo(r.D + r.d, 6);
+      expect(built.info.bbox[1]).toBeCloseTo(r.D + r.d, 6);
+      expect(built.info.bbox[2]).toBeCloseTo(r.H0, 1);
+      expect(Math.abs(built.info.volumeMm3 - built.theoreticalVolumeMm3) / built.theoreticalVolumeMm3).toBeLessThan(0.015);
+    }
+  });
+
+  it("校验拒绝并死节距、刚度/质量表值偏离与不收录圈数", () => {
+    const base = { d: 3, D: 20, n: 4.5, H0: 38, fn: 15, F: 22, mG: 22.49 };
+    expect(validateSpringRow({ ...base, n: 3.5 })[0]).toContain("2.5/4.5/6.5");
+    expect(validateSpringRow({ ...base, F: 30 })[0]).toContain("刚度表值");
+    expect(validateSpringRow({ ...base, mG: 30 })[0]).toContain("单件质量表值");
+    // H0 过低时先触发「等效节距 < 材料直径」校验（节距与并紧高度约束同源）
+    expect(validateSpringRow({ ...base, H0: 12 })[0]).toContain("等效均匀节距");
+    expect(validateSpringRow({ ...base, D: 5 })[0]).toContain("旋绕比");
   });
 });

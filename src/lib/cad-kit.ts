@@ -206,6 +206,76 @@ export class MeshBuilder {
     }
   }
 
+  /**
+   * 均匀螺旋管扫掠（圆柱螺旋弹簧体）：簧丝中心沿中径 coilR 的圆柱螺旋线从 z0 匀节距上升 turns 圈至 z1，
+   * 每圈 ringsPerTurn 个截面环、每环 wireSeg 边正多边形截面（顶点位于簧丝半径 wireR 上）。
+   * 截面框架取径向单位向量 r̂=(cosθ,sinθ,0)（与螺旋切向天然正交）与 binormal=T×r̂，保证截面始终垂直于簧丝轴线；
+   * 相邻环逐边配对连接，两端以垂直于簧丝轴线的平面扇形收口，水密流形。
+   */
+  addHelixSweep(coilR: number, wireR: number, z0: number, z1: number, turns: number, ringsPerTurn = 24, wireSeg = 16): void {
+    for (const [k, v] of [["coilR", coilR], ["wireR", wireR], ["turns", turns]] as const) {
+      if (!Number.isFinite(v) || v <= 0) throw new Error(`螺旋扫掠参数 ${k} 必须为正有限数（当前 ${v}）`);
+    }
+    if (z1 <= z0) throw new Error(`螺旋扫掠 z1 必须大于 z0（当前 ${z0} → ${z1}）`);
+    if (!Number.isInteger(ringsPerTurn) || ringsPerTurn < 8) throw new Error(`ringsPerTurn 须为 ≥8 的整数（当前 ${ringsPerTurn}）`);
+    if (!Number.isInteger(wireSeg) || wireSeg < 8) throw new Error(`wireSeg 须为 ≥8 的整数（当前 ${wireSeg}）`);
+    const totalRings = Math.round(turns * ringsPerTurn);
+    const rise = z1 - z0;
+    const ringAt = (k: number): { center: V3; pts: V3[]; tangent: V3 } => {
+      const theta = (2 * Math.PI * k) / ringsPerTurn;
+      const cz = z0 + (rise * k) / totalRings;
+      const center: V3 = [coilR * Math.cos(theta), coilR * Math.sin(theta), cz];
+      const tz = rise / (2 * Math.PI * turns);
+      const tangent: V3 = [-coilR * Math.sin(theta), coilR * Math.cos(theta), tz];
+      const rx = Math.cos(theta), ry = Math.sin(theta);
+      // binormal = T × r̂（归一化），与 r̂、T 构成截面正交基
+      const tl = Math.hypot(tangent[0], tangent[1], tangent[2]);
+      let bx = (tangent[1] * 0 - tangent[2] * ry) / tl;
+      let by = (tangent[2] * rx - tangent[0] * 0) / tl;
+      let bz = (tangent[0] * ry - tangent[1] * rx) / tl;
+      const bn = Math.hypot(bx, by, bz);
+      bx /= bn; by /= bn; bz /= bn;
+      const pts: V3[] = [];
+      for (let i = 0; i < wireSeg; i++) {
+        const a = (2 * Math.PI * i) / wireSeg;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        pts.push([
+          center[0] + wireR * (ca * rx + sa * bx),
+          center[1] + wireR * (ca * ry + sa * by),
+          center[2] + wireR * (sa * bz),
+        ]);
+      }
+      return { center, pts, tangent };
+    };
+    let prev = ringAt(0);
+    for (let k = 1; k <= totalRings; k++) {
+      const cur = ringAt(k);
+      for (let i = 0; i < wireSeg; i++) {
+        const j = (i + 1) % wireSeg;
+        const a = prev.pts[i]!, b = prev.pts[j]!, c = cur.pts[j]!, d = cur.pts[i]!;
+        const exp: V3 = [
+          (a[0] + b[0] + c[0] + d[0]) / 4 - (prev.center[0] + cur.center[0]) / 2,
+          (a[1] + b[1] + c[1] + d[1]) / 4 - (prev.center[1] + cur.center[1]) / 2,
+          (a[2] + b[2] + c[2] + d[2]) / 4 - (prev.center[2] + cur.center[2]) / 2,
+        ];
+        this.tris.push(orientTriangle(a, b, c, exp));
+        this.tris.push(orientTriangle(a, c, d, exp));
+      }
+      prev = cur;
+    }
+    // 两端平口扇形盖（外法向沿簧丝切向）
+    const start = ringAt(0);
+    const end = ringAt(totalRings);
+    const t0 = start.tangent, t1 = end.tangent;
+    const n0: V3 = [-t0[0], -t0[1], -t0[2]];
+    const n1: V3 = [t1[0], t1[1], t1[2]];
+    for (let i = 0; i < wireSeg; i++) {
+      const j = (i + 1) % wireSeg;
+      this.tris.push(orientTriangle(start.center, start.pts[i]!, start.pts[j]!, n0));
+      this.tris.push(orientTriangle(end.center, end.pts[j]!, end.pts[i]!, n1));
+    }
+  }
+
   /** 水密流形自检 + 有向体积 + 包围盒。非闭合流形或体积非正立即抛错。 */
   inspect(): { volumeMm3: number; bbox: [number, number, number]; min: V3; max: V3; polyCount: number } {
     const vertMap = new Map<string, number>();

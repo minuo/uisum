@@ -956,6 +956,19 @@ async function main() {
       gearTotal === 12 && gearSlugs.length === 12 && gearSlugs.every((s) => /^gear-m\d-z\d+-spur$/.test(s)) && gearPageHtml.includes("size=m2-z28") && !gearPageHtml.includes("page/2"),
       "齿轮分类由空分类充实为 12 个 m/z 组合规格，单页容纳且展示 m-z 公称尺寸 facet",
     );
+    const springTotal = await prisma.asset.count({ where: { status: "published", categories: { some: { category: { slug: "mechanical/springs" } } } } });
+    const springPageHtml = await (await fetchRaw("/categories/mechanical/springs/")).text();
+    const springSlugs = assetSlugsIn(springPageHtml);
+    assert(
+      springTotal === 27 && springSlugs.length === 24 && springSlugs.every((s) => /^spring-ya-\d+(p\d+)?x\d+-n(25|45|65)$/.test(s)) && springPageHtml.includes("size=d3-D20"),
+      "弹簧分类由空分类充实为 27 个 YA 压缩弹簧（第 1 页 24 个），展示 d-D 公称尺寸 facet",
+    );
+    const springPage2 = await fetchRaw("/categories/mechanical/springs/page/2/");
+    const springPage2Html = await springPage2.text();
+    assert(
+      springPage2.status === 200 && assetSlugsIn(springPage2Html).length === 3 && assetSlugsIn(springPage2Html).every((s) => s.startsWith("spring-ya-")),
+      "弹簧分类超过 24 个单页容量后 /page/2/ 返回 200 并展示剩余 3 个弹簧",
+    );
     const catFilter = await fetchRaw("/categories/mechanical/flanges/?material=304");
     const catFilterHtml = await catFilter.text();
     assert(catFilter.status === 200 && catFilterHtml.includes('content="noindex, follow"') && catFilterHtml.includes(`href="${PUBLIC_BASE}/categories/mechanical/flanges/"`), "分类页带筛选参数返回 200 但 noindex 且 canonical 回基础页");
@@ -1237,6 +1250,12 @@ async function main() {
     assert(
       gearM3Html.includes('data-testid="engineering-specs"') && gearSpecsPart.includes("GB/T 1356") && gearSpecsPart.includes("108 mm") && gearSpecsPart.includes("114 mm") && gearSpecsPart.includes("100.5 mm"),
       "m3 z36 直齿轮详情页展示 GB/T 1356 规格与 d=108、da=114、df=100.5 mm",
+    );
+    const spring45Html = (await (await fetchRaw("/assets/spring-ya-3x20-n45/")).text()).replace(/<!-- -->/g, "");
+    const springSpecsPart = (spring45Html.split('data-testid="engineering-specs"')[1] ?? "").split("</table>")[0] ?? "";
+    assert(
+      spring45Html.includes('data-testid="engineering-specs"') && springSpecsPart.includes("GB/T 2089-2009") && springSpecsPart.includes("38 mm") && springSpecsPart.includes("22 N/mm") && springSpecsPart.includes("6.5"),
+      "YA 3×20×38 n=4.5 弹簧详情页展示 GB/T 2089-2009 规格与 H0=38、F'=22 N/mm、n1=6.5 圈",
     );
     const relatedIdx = detailRelatedHtml.indexOf('aria-label="相关资源"');
     assert(relatedIdx > 0, "详情页展示「相关资源」区块");
