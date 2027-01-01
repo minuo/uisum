@@ -13,8 +13,10 @@ function ascii(data: Buffer): string {
   return data.subarray(0, Math.min(data.length, 256)).toString("latin1");
 }
 
-// 专有二进制格式（sldprt/sldasm/f3d/blend/sat）无稳定公开 magic，靠白名单 + 非空 + 本地杀毒兜底。
-const UNCHECKED_MAGIC = new Set(["sldprt", "sldasm", "f3d", "blend", "sat"]);
+// OLE2 复合文档头：SOLIDWORKS 零件/装配体（.sldprt/.sldasm）均为 CFBF 容器
+const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+// 其余专有二进制格式（f3d/blend/sat）无稳定公开 magic，靠白名单 + 非空 + 本地杀毒兜底。
+const UNCHECKED_MAGIC = new Set(["f3d", "blend", "sat"]);
 
 export function checkMagicNumber(data: Buffer, ext: string): boolean {
   if (data.length === 0) return false;
@@ -46,8 +48,11 @@ export function checkMagicNumber(data: Buffer, ext: string): boolean {
       return /^\s*0\s*\r?\nSECTION/.test(ascii(data));
     case "dwg":
       return /^AC(10|12|14|15|18|21|24|27|28|32|33|34|35|36|37|38|41|42|43|44|45|47|48|49|50|51|52|53|54|55|56|57|58|59|6[0-9])\d?/.test(ascii(data));
+    case "sldprt":
+    case "sldasm":
+      return data.length >= 8 && data.subarray(0, 8).equals(OLE2_MAGIC);
     case "zip":
-      // 2D 图纸打包（多 DWG）：标准 ZIP 本地文件头 / 空归档目录结束标记
+      // 源包（2D 多 DWG / 3D 多零件装配体）：标准 ZIP 本地文件头 / 空归档目录结束标记
       return data.length >= 4 && data.subarray(0, 2).toString("ascii") === "PK" && (data[2] === 3 || data[2] === 5) && (data[2] === 5 ? data[3] === 6 : data[3] === 4);
     case "pdf":
       return ascii(data).startsWith("%PDF-");

@@ -92,12 +92,17 @@ with zipfile.ZipFile(sys.argv[1],'w') as z: z.writestr('../escape.txt','x')`,
     }
   });
 
-  it("magic number 正确识别 STL / STEP / PDF / WebP", () => {
+  it("magic number 正确识别 STL / STEP / PDF / WebP / SolidWorks OLE2", () => {
     expect(checkMagicNumber(makeBinaryStl(), "stl")).toBe(true);
     expect(checkMagicNumber(Buffer.from("ISO-10303-21;\nHEADER;"), "step")).toBe(true);
     expect(checkMagicNumber(Buffer.from("%PDF-1.7\n"), "pdf")).toBe(true);
     expect(checkMagicNumber(makeWebP400(), "webp")).toBe(true);
     expect(checkMagicNumber(Buffer.from("<svg/>"), "webp")).toBe(false);
+    const ole2 = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(32, 1)]);
+    expect(checkMagicNumber(ole2, "sldprt")).toBe(true);
+    expect(checkMagicNumber(ole2, "sldasm")).toBe(true);
+    expect(checkMagicNumber(Buffer.from("not solidworks"), "sldprt")).toBe(false);
+    expect(checkMagicNumber(Buffer.alloc(0), "sldasm")).toBe(false);
   });
 
   it("验证期 meta.json 拒绝 GLB / SVG 预览产物", () => {

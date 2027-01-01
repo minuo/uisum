@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inspectDrawingZip } from "../src/lib/drawing-archive";
+import { inspectDrawingZip, inspectModelZip } from "../src/lib/drawing-archive";
 import { checkMagicNumber } from "../src/lib/magic";
 
 // 最小 ZIP 写入器（仅 STORED）：用于构造真实分享包里出现过的各种条目（GBK 文件名、符号链接、路径穿越等）
@@ -65,6 +65,8 @@ function makeZip(entries: ZipInput[]): Buffer {
 
 const dwg = (version = "AC1027") => Buffer.concat([Buffer.from(version, "ascii"), Buffer.alloc(64, 1)]);
 const txt = Buffer.from("更多精品图纸，请勿商用", "utf8");
+const ole = () => Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64, 1)]);
+const stp = Buffer.from("ISO-10303-21;\nHEADER;\n");
 
 describe("2D 图纸 ZIP 包清点（多 DWG 打包）", () => {
   it("识别多个 DWG（自然排序），忽略随附说明/广告/系统文件", async () => {
@@ -129,3 +131,59 @@ describe("2D 图纸 ZIP 包清点（多 DWG 打包）", () => {
     await expect(inspectDrawingZip(symlink)).rejects.toThrow(/符号链接/);
   });
 });
+
+describe("3D SolidWorks 装配体 ZIP 包清点（多 sldprt/sldasm 打包）", () => {
+  it("保留相对目录结构，统计装配体/零件并忽略随附文件", async () => {
+    const zip = makeZip([
+      { name: "assembly/总装.sldasm", data: ole() },
+      { name: "assembly/部件/支架.sldprt", data: ole() },
+      { name: "assembly/部件/底座.sldprt", data: ole() },
+      { name: "assembly/主模型.step", data: stp },
+      { name: "说明.txt", data: txt },
+      { name: "预览.png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
+      { name: "datasheet.pdf", data: Buffer.from("%PDF-1.7\n") },
+      { name: "__MACOSX/._总装.sldasm", data: Buffer.from("mac") },
+      { name: ".DS_Store", data: Buffer.from("db") },
+    ]);
+    expect(checkMagicNumber(zip, "zip")).toBe(true);
+    const result = await inspectModelZip(zip);
+    expect(result.sldasm).toBe(1);
+    expect(result.sldprt).toBe(2);
+    expect(result.models.map((m) => m.name)).toEqual([
+      "assembly/部件/底座.sldprt",
+      "assembly/部件/支架.sldprt",
+      "assembly/主模型.step",
+      "assembly/总装.sldasm",
+    ]);
+    expect(result.ignored).toEqual(["说明.txt", "预览.png", "datasheet.pdf", "__MACOSX/._总装.sldasm", ".DS_Store"]);
+  });
+
+  it("装配体包内没有零件报错并提示 Pack and Go", async () => {
+    const zip = makeZip([{ name: "总装.sldasm", data: ole() }]);
+    await expect(inspectModelZip(zip)).rejects.toThrow(/Pack and Go/);
+  });
+
+  it("sldprt 缺少 OLE2 复合文档头报错", async () => {
+    const zip = makeZip([{ name: "假零件.sldprt", data: Buffer.from("not a part", "utf8") }]);
+    await expect(inspectModelZip(zip)).rejects.toThrow(/不是有效 模型文件/);
+  });
+
+  it("嵌套压缩包、不支持文件报错", async () => {
+    const nested = makeZip([{ name: "零件.sldprt", data: ole() }, { name: "备份.zip", data: zipHeader() }]);
+    await expect(inspectModelZip(nested)).rejects.toThrow(/嵌套压缩包/);
+    const unsupported = makeZip([{ name: "零件.sldprt", data: ole() }, { name: "木马.exe", data: Buffer.from("MZ") }]);
+    await expect(inspectModelZip(unsupported)).rejects.toThrow(/不支持的文件：木马\.exe/);
+  });
+
+  it("空模型包、路径穿越与符号链接报错", async () => {
+    await expect(inspectModelZip(makeZip([{ name: "说明.txt", data: txt }]))).rejects.toThrow(/没有模型文件/);
+    await expect(inspectModelZip(makeZip([{ name: "../evil.sldprt", data: ole() }]))).rejects.toThrow(/路径穿越/);
+    await expect(
+      inspectModelZip(makeZip([{ name: "link.sldprt", data: ole(), unixMode: 0o120777 }])),
+    ).rejects.toThrow(/符号链接/);
+  });
+});
+
+function zipHeader(): Buffer {
+  return Buffer.from("PK\x03\x04inner", "latin1");
+}

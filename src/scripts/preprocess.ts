@@ -14,7 +14,7 @@ import { extensionOf } from "../lib/magic";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 import { BUNDLE_LIMITS } from "../lib/bundle";
 import { DRAWING_PREVIEW, renderPdfPagesToPreviews, screenshotToPreview, type DrawingPreview } from "../lib/drawing-preview";
-import { inspectDrawingZip } from "../lib/drawing-archive";
+import { inspectDrawingZip, inspectModelZip } from "../lib/drawing-archive";
 
 function sha256(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
@@ -103,35 +103,47 @@ async function main(): Promise<void> {
         .filter((f) => !f.startsWith("."))
         .sort()
     : [];
-  // 2D ZIP 图纸包（多 DWG）：单一下载变体，文件名归一到 <slug>.zip；打包前先清点（白名单 DWG + 忽略随附文件）
+  if (sourceFiles.length > 20) {
+    throw new Error(`sources/ 内文件过多（${sourceFiles.length} 个）：多零件/多图纸须打包为一个 ZIP，下载变体最多 20 个`);
+  }
+  // 源 ZIP 包（2D 多 DWG / 3D 多零件装配体）：至多一个；2D 归一为 <slug>.zip，3D 归一为 <slug>-solidworks.zip
   let renamedFrom: string | null = null;
   const zipSources = sourceFiles.filter((f) => extensionOf(f) === "zip");
-  if (meta.kind !== "2d" && zipSources.length > 0) {
-    throw new Error("ZIP 图纸包仅支持 kind 为 2d 的资源");
+  if (zipSources.length > 1) {
+    throw new Error(`sources/ 最多只能放一个 ZIP 源包，当前有 ${zipSources.length} 个：${zipSources.join("、")}`);
   }
-  if (meta.kind === "2d" && zipSources.length > 0) {
-    if (zipSources.length > 1) {
-      throw new Error(`sources/ 只能放一个 ZIP 图纸包，当前有 ${zipSources.length} 个：${zipSources.join("、")}`);
-    }
-    if (sourceFiles.length > 1) {
+  if (zipSources.length === 1) {
+    if (meta.kind === "2d" && sourceFiles.length > 1) {
       throw new Error(`2D 资源使用 ZIP 图纸包时，sources/ 内只放这一个 zip（其余文件请并入压缩包）：${sourceFiles.join("、")}`);
     }
     const zipName = zipSources[0]!;
-    if (zipName !== `${slug}.zip`) {
+    const targetName = meta.kind === "2d" ? `${slug}.zip` : `${slug}-solidworks.zip`;
+    if (zipName !== targetName) {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
         throw new Error("slug 需为 ASCII（字母/数字/点/下划线/连字符），ZIP 下载变体名依赖 slug");
       }
       renamedFrom = zipName;
-      renameSync(path.join(sourcesDir, zipName), path.join(sourcesDir, `${slug}.zip`));
-      sourceFiles[0] = `${slug}.zip`;
-      console.log(`ZIP 已重命名为规范下载名：${zipName} → ${slug}.zip`);
+      renameSync(path.join(sourcesDir, zipName), path.join(sourcesDir, targetName));
+      sourceFiles[sourceFiles.indexOf(zipName)] = targetName;
+      sourceFiles.sort();
+      console.log(`ZIP 已重命名为规范下载名：${zipName} → ${targetName}`);
     }
-    const inspection = await inspectDrawingZip(readFileSync(path.join(sourcesDir, `${slug}.zip`)));
-    const ignoredNote =
-      inspection.ignored.length > 0 ? `；忽略 ${inspection.ignored.length} 个随附文件：${inspection.ignored.join("、")}` : "";
-    console.log(
-      `ZIP 图纸包校验通过：${inspection.dwgs.length} 个 DWG（${inspection.dwgs.map((d) => d.name).join("、")}）${ignoredNote}`,
-    );
+    const zipData = readFileSync(path.join(sourcesDir, targetName));
+    if (meta.kind === "2d") {
+      const inspection = await inspectDrawingZip(zipData);
+      const ignoredNote =
+        inspection.ignored.length > 0 ? `；忽略 ${inspection.ignored.length} 个随附文件：${inspection.ignored.join("、")}` : "";
+      console.log(
+        `ZIP 图纸包校验通过：${inspection.dwgs.length} 个 DWG（${inspection.dwgs.map((d) => d.name).join("、")}）${ignoredNote}`,
+      );
+    } else {
+      const inspection = await inspectModelZip(zipData);
+      const ignoredNote =
+        inspection.ignored.length > 0 ? `；忽略 ${inspection.ignored.length} 个随附文件：${inspection.ignored.slice(0, 5).join("、")}${inspection.ignored.length > 5 ? "…" : ""}` : "";
+      console.log(
+        `3D 装配体包校验通过：${inspection.models.length} 个模型文件（${inspection.sldasm} 个 .sldasm、${inspection.sldprt} 个 .sldprt，保留相对目录结构）${ignoredNote}`,
+      );
+    }
   }
   meta.formats = sourceFiles.map((file) => {
     const data = readFileSync(path.join(sourcesDir, file));
@@ -239,6 +251,9 @@ async function main(): Promise<void> {
   if (!check.ok) {
     console.error("meta.json 预校验未通过，请补齐人工字段后重试：");
     for (const err of check.errors) console.error(` - ${err}`);
+    if (meta.formats.some((f) => !f.software || !f.software_version)) {
+      console.error("   提示：formats[] 每项都须人工填写 software 与 software_version（如 SOLIDWORKS / 2023），脚本不会编造。");
+    }
     process.exit(1);
   }
 
