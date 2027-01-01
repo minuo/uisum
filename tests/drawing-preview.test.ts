@@ -1,0 +1,77 @@
+import { execFileSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import {
+  DRAWING_PREVIEW,
+  renderPdfFirstPageToPreview,
+  screenshotToPreview,
+} from "../src/lib/drawing-preview";
+
+// 最小可用 PDF（1 页，A4 595×842pt，页面上一条斜线）：用于验证「真实打印 PDF → 800 宽首图」
+function minimalPdf(): Buffer {
+  const content = "0 0 0 RG 8 w 40 40 m 555 802 l S\n";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>",
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, "latin1");
+}
+
+function hasCwebp(): boolean {
+  try {
+    execFileSync("cwebp", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function renderPdfToPng(pdf: Buffer, width: number): Promise<Buffer> {
+  const mupdf = await import("mupdf");
+  const doc = mupdf.Document.openDocument(pdf, "application/pdf");
+  const page = doc.loadPage(0);
+  const bounds = page.getBounds();
+  const zoom = width / (bounds[2] - bounds[0]);
+  const pix = page.toPixmap([zoom, 0, 0, zoom, 0, 0], mupdf.ColorSpace.DeviceRGB, false);
+  return Buffer.from(pix.asPNG());
+}
+
+describe.skipIf(!hasCwebp())("2D 图纸预览派生（800 宽 / WebP / ≤150KB）", () => {
+  it("真实打印 PDF 第 1 页 → 800 宽等比 WebP，满足字节上限", async () => {
+    const preview = await renderPdfFirstPageToPreview(minimalPdf());
+    expect(preview.width).toBe(DRAWING_PREVIEW.width);
+    // A4 595×842 → 800×1132（±2px 取整误差）
+    expect(Math.abs(preview.height - Math.round((842 / 595) * 800))).toBeLessThanOrEqual(2);
+    expect(preview.bytes).toBeLessThanOrEqual(DRAWING_PREVIEW.maxBytes);
+    expect(preview.webp.length).toBe(preview.bytes);
+    // RIFF....WEBP
+    expect(preview.webp.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(preview.webp.subarray(8, 12).toString("ascii")).toBe("WEBP");
+    expect(DRAWING_PREVIEW.qualityLadder).toContain(preview.quality);
+  });
+
+  it("整张图纸截图（宽 ≥800）→ 同样规范为 800 宽 WebP", async () => {
+    const png = await renderPdfToPng(minimalPdf(), 1200);
+    const preview = await screenshotToPreview(png, "image/png");
+    expect(preview.width).toBe(800);
+    expect(Math.abs(preview.height - 1132)).toBeLessThanOrEqual(2);
+    expect(preview.bytes).toBeLessThanOrEqual(DRAWING_PREVIEW.maxBytes);
+    expect(preview.webp.subarray(8, 12).toString("ascii")).toBe("WEBP");
+  });
+
+  it("截图宽度不足 800 直接拒绝（放大必糊）", async () => {
+    const png = await renderPdfToPng(minimalPdf(), 600);
+    await expect(screenshotToPreview(png, "image/png")).rejects.toThrow(/宽度不足 800px/);
+  });
+});

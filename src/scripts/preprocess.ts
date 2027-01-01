@@ -7,12 +7,13 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { imageSize } from "image-size";
 import { extensionOf } from "../lib/magic";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 import { BUNDLE_LIMITS } from "../lib/bundle";
+import { renderPdfFirstPageToPreview, screenshotToPreview } from "../lib/drawing-preview";
 
 function sha256(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
@@ -55,7 +56,7 @@ function stlGeometry(data: Buffer): { poly_count: number; bbox: [number, number,
   return { poly_count: count / 3, bbox: bbox() };
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const dir = process.argv[2];
   if (!dir || !existsSync(dir)) {
     console.error("用法：pnpm preprocess <asset-dir>");
@@ -79,7 +80,11 @@ function main(): void {
       };
 
   const sourcesDir = path.join(dir, "sources");
-  const sourceFiles = existsSync(sourcesDir) ? readdirSync(sourcesDir).filter((f) => !f.startsWith(".")) : [];
+  const sourceFiles = existsSync(sourcesDir)
+    ? readdirSync(sourcesDir)
+        .filter((f) => !f.startsWith("."))
+        .sort()
+    : [];
   meta.formats = sourceFiles.map((file) => {
     const data = readFileSync(path.join(sourcesDir, file));
     if (data.length > BUNDLE_LIMITS.maxSingleFileBytes) {
@@ -97,8 +102,8 @@ function main(): void {
   });
 
   const previewsDir = path.join(dir, "previews");
-  const previews = meta.previews ?? {};
   if (meta.kind === "3d") {
+    const previews: NonNullable<MetaJson["previews"]> = { ...(meta.previews ?? {}) };
     previews.turntable = [1, 2, 3, 4].map((slot) => {
       const file = `previews/turntable_${slot}.webp`;
       const data = readFileSync(path.join(previewsDir, `turntable_${slot}.webp`));
@@ -115,25 +120,44 @@ function main(): void {
       const g = stlGeometry(readFileSync(path.join(sourcesDir, stl)));
       if (g) meta.geometry = g;
     }
+    meta.previews = previews;
   } else {
-    const first = ["previews/first_page.webp", "previews/first_page.jpg"]
-      .map((p) => ({ p, full: path.join(dir, p) }))
-      .find((x) => existsSync(x.full));
-    if (first) {
-      const data = readFileSync(first.full);
-      const dims = imageSize(data);
-      previews.first_page = {
-        file: first.p,
-        width: dims.width ?? 0,
-        height: dims.height ?? 0,
-        bytes: data.length,
-      };
+    // 2D v2：预览只由人工提供的「真实 CAD 打印 PDF」或「整张图纸截图」派生，不接受手工成图。
+    // 优先级：previews/drawing.pdf（推荐，可页面放大看标注）> previews/first_page.png|jpg（截图兜底）。
+    if (!existsSync(previewsDir)) {
+      throw new Error("2D 资源缺少 previews/ 目录：请放入真实打印的 previews/drawing.pdf 或整张图纸截图 previews/first_page.png / .jpg");
     }
-    if (existsSync(path.join(previewsDir, "drawing.pdf"))) {
-      previews.pdf = "previews/drawing.pdf";
+    for (const f of readdirSync(previewsDir)) {
+      // 清掉上一轮派生与旧版单图产物，确保每次都从源重新生成
+      if (/^page_\d+\.webp$/.test(f) || f === "first_page.webp") rmSync(path.join(previewsDir, f), { force: true });
     }
+    const pdfPath = path.join(previewsDir, "drawing.pdf");
+    const shotPath = ["first_page.png", "first_page.jpg", "first_page.jpeg"]
+      .map((f) => path.join(previewsDir, f))
+      .find((p) => existsSync(p));
+    let rendered: Awaited<ReturnType<typeof renderPdfFirstPageToPreview>>;
+    let source: string;
+    if (existsSync(pdfPath)) {
+      rendered = await renderPdfFirstPageToPreview(readFileSync(pdfPath));
+      source = "previews/drawing.pdf 第 1 页";
+    } else if (shotPath) {
+      const data = readFileSync(shotPath);
+      rendered = await screenshotToPreview(data, shotPath.endsWith(".png") ? "image/png" : "image/jpeg");
+      source = path.basename(shotPath);
+    } else {
+      throw new Error("2D 资源缺少预览源：请提供真实 CAD 打印的 previews/drawing.pdf，或整张图纸截图 previews/first_page.png / .jpg");
+    }
+    const pageFile = "previews/page_1.webp";
+    writeFileSync(path.join(dir, pageFile), rendered.webp);
+    const next: NonNullable<MetaJson["previews"]> = {
+      pages: [{ file: pageFile, width: rendered.width, height: rendered.height, bytes: rendered.bytes }],
+    };
+    if (existsSync(pdfPath)) next.pdf = "previews/drawing.pdf";
+    meta.previews = next;
+    console.log(
+      `2D 预览已派生：${pageFile}（${rendered.width}×${rendered.height}，${rendered.bytes} B，webp q=${rendered.quality}，源：${source}）`,
+    );
   }
-  meta.previews = previews;
   writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
 
   const check = validateMetaJson(meta);
@@ -144,9 +168,17 @@ function main(): void {
   }
 
   const bundlePath = path.resolve(dir, "..", `${slug}.bundle.zip`);
-  execFileSync("zip", ["-q", "-r", "-y", bundlePath, ".", "-x", "*.bundle.zip"], { cwd: dir });
+  const excludes = ["*.bundle.zip"];
+  // 人工截图只作派生预览的输入，不进 bundle（bundle 内仅保留派生出的 previews/page_*.webp）
+  if (meta.kind === "2d") {
+    excludes.push("previews/first_page.png", "previews/first_page.jpg", "previews/first_page.jpeg");
+  }
+  execFileSync("zip", ["-q", "-r", "-y", bundlePath, ".", "-x", ...excludes], { cwd: dir });
   console.log(`bundle 已生成：${bundlePath}`);
   console.log(`bundle sha256：${sha256(readFileSync(bundlePath))}`);
 }
 
-main();
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

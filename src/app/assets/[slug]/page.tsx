@@ -137,7 +137,7 @@ export default async function AssetDetailPage({ params }: PageProps) {
       <div className="grid gap-8 lg:grid-cols-12 lg:gap-9">
         {/* 左栏：大图画廊 + 描述 + 技术规格 */}
         <div className="min-w-0 space-y-8 lg:col-span-7 xl:col-span-8">
-          <PreviewGallery images={sheets} pdfUrl={pdfUrl} />
+          <PreviewGallery images={sheets} pdfUrl={pdfUrl} kind={asset.kind} />
 
           <section className="space-y-4 rounded-2xl border border-[#f0f1f3] bg-[#fafbfc] p-5 sm:p-6">
             <h2 className="text-base font-semibold text-ink">模型说明</h2>

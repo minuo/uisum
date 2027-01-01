@@ -196,11 +196,12 @@ export async function validateBundle(bundleBuffer: Buffer): Promise<ValidationRe
       if (total > 2 * 1024 * 1024) fail("MISSING_REQUIRED_PREVIEW");
     }
   } else {
+    // 2D v2：pages（1..N 张 ≤800 宽 / ≤150KB）必填；previews.pdf 可选（有则页面展示「打开 PDF 图纸」）。
+    // 不再要求 DWG 附 PDF 下载变体：PDF 只作为公开预览件存在，下载变体仅 DWG。
     const pdfFile = meta.previews?.pdf;
-    const firstPage = meta.previews?.first_page;
-    if (!pdfFile || !firstPage) {
-      fail("MISSING_REQUIRED_PREVIEW");
-    } else {
+    const pages = meta.previews?.pages ?? [];
+    if (pages.length === 0) fail("MISSING_REQUIRED_PREVIEW");
+    if (pdfFile) {
       const pdfData = files.get(pdfFile);
       if (!pdfData || !pdfFile.startsWith("previews/") || !checkMagicNumber(pdfData, "pdf")) {
         fail("MISSING_REQUIRED_PREVIEW");
@@ -215,38 +216,36 @@ export async function validateBundle(bundleBuffer: Buffer): Promise<ValidationRe
           bucketKind: "public",
         });
       }
-      const firstExt = extensionOf(firstPage.file);
-      const firstData = files.get(firstPage.file);
-      if (!firstData || !["webp", "jpg"].includes(firstExt) || !checkMagicNumber(firstData, firstExt)) {
+    }
+    for (let i = 0; i < pages.length; i++) {
+      const page = pages[i]!;
+      const data = files.get(page.file);
+      if (!data || extensionOf(page.file) !== "webp" || !checkMagicNumber(data, "webp")) {
         fail("MISSING_REQUIRED_PREVIEW");
-      } else {
-        if (firstData.length > 150 * 1024) fail("MISSING_REQUIRED_PREVIEW");
-        const dims = dimensions(firstData, firstPage.file);
-        if (!dims || dims.width > 800 || dims.width !== firstPage.width || dims.height !== firstPage.height || firstData.length !== firstPage.bytes) {
-          fail("META_MISMATCH");
-        }
-        result.sheets.push({
-          slot: "first_page",
-          url: firstPage.file,
-          width: firstPage.width,
-          height: firstPage.height,
-          bytes: firstData.length,
-          sha256: sha256(firstData),
-          storage_key: firstPage.file,
-        });
-        result.entries.push({
-          role: "preview",
-          storageKey: firstPage.file,
-          sha256: sha256(firstData),
-          byteSize: firstData.length,
-          mimeType: MIME[firstExt] ?? "image/webp",
-          bucketKind: "public",
-        });
+        continue;
       }
-      // DWG 必须附 PDF 源变体（B4-06 第 57 行）
-      if (meta.formats.some((f) => f.format === "dwg") && !meta.formats.some((f) => f.format === "pdf")) {
-        fail("MISSING_REQUIRED_PREVIEW");
+      if (data.length > 150 * 1024) fail("MISSING_REQUIRED_PREVIEW");
+      const dims = dimensions(data, page.file);
+      if (!dims || dims.width > 800 || dims.width !== page.width || dims.height !== page.height || data.length !== page.bytes) {
+        fail("META_MISMATCH");
       }
+      result.sheets.push({
+        slot: `page_${i + 1}`,
+        url: page.file,
+        width: page.width,
+        height: page.height,
+        bytes: data.length,
+        sha256: sha256(data),
+        storage_key: page.file,
+      });
+      result.entries.push({
+        role: "preview",
+        storageKey: page.file,
+        sha256: sha256(data),
+        byteSize: data.length,
+        mimeType: MIME.webp ?? "image/webp",
+        bucketKind: "public",
+      });
     }
   }
 

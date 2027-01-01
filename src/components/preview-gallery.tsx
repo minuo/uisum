@@ -14,16 +14,23 @@ export interface GalleryImage {
 export function PreviewGallery({
   images,
   pdfUrl,
+  kind,
 }: {
   images: GalleryImage[];
   pdfUrl?: string | null;
+  kind?: string;
 }) {
   const [active, setActive] = useState(0);
   const current = images[Math.min(active, Math.max(0, images.length - 1))];
+  // 2D 图纸按原始宽高比完整展示（不裁切）；3D 转台图保持正方形裁切观感
+  const contain = kind === "2d";
 
   return (
     <div className="space-y-3">
-      <div className="group relative aspect-square w-full overflow-hidden rounded-2xl bg-[#f3f4f6]">
+      <div
+        className={`group relative w-full overflow-hidden rounded-2xl bg-[#f3f4f6] ${contain ? "" : "aspect-square"}`}
+        style={contain && current ? { aspectRatio: `${current.width} / ${current.height}` } : undefined}
+      >
         {current ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -33,7 +40,7 @@ export function PreviewGallery({
               alt={current.alt}
               width={current.width}
               height={current.height}
-              className="h-full w-full object-cover"
+              className={`h-full w-full ${contain ? "object-contain" : "object-cover"}`}
             />
             <div className="absolute right-3 top-3 flex items-center gap-2">
               <span className="rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-medium text-[#4b5563] backdrop-blur tabular-nums">
@@ -69,12 +76,19 @@ export function PreviewGallery({
                 onClick={() => setActive(idx)}
                 aria-label={`查看第 ${idx + 1} 张预览图`}
                 aria-pressed={isActive}
-                className={`aspect-square overflow-hidden rounded-xl bg-[#f3f4f6] transition ${
+                className={`aspect-square overflow-hidden rounded-xl transition ${
+                  contain ? "bg-white" : "bg-[#f3f4f6]"
+                } ${
                   isActive ? "ring-2 ring-brand ring-offset-1" : "ring-1 ring-transparent hover:ring-slate-300"
                 }`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={img.src} alt="" loading="lazy" className="h-full w-full object-cover" />
+                <img
+                  src={img.src}
+                  alt=""
+                  loading="lazy"
+                  className={`h-full w-full ${contain ? "object-contain" : "object-cover"}`}
+                />
               </button>
             );
           })}

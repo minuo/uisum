@@ -1,6 +1,6 @@
 # UISUM 开发文档（唯一人读基线）
 
-- 版本：v1.26（2027-01-01）
+- 版本：v1.27（2027-01-01）
 - 定位：合并原架构纪要 v2.6、ADR-001 与 B4 契约包后的**唯一说明性开发文档**；此前的 `技术图纸3D平台-架构讨论纪要.md` 与 `specs/` 目录已归并删除。
 - **代码运行时读取的机器格式文件（保留，不并入 md）**：
   - `db/schema.sql`：PostgreSQL 16 完整 DDL（15 张表、CHECK/唯一约束、索引、触发器），`pnpm db:migrate` 与本地 `pnpm db:local` 直接执行它。
@@ -338,6 +338,7 @@ draft ──POST bundle──► uploaded ──complete(原子抢占)──► 
    - **R2-G 实测（v1.24）**：GB/T 2089-2009 YA 型压缩弹簧 27 个（#268–294，9 组 (d,D) × n=2.5/4.5/6.5）经 `catalog:build` 真实管道新建上架 **27/27 零失败**，全站 published **154→181**，`mechanical/springs` 由 0 充实至 27（分 2 页 24+3）；`verify:p0` 累计 **294 项断言全部通过**（新增弹簧分类 24+3 分页、d-D facet、YA 3×20×38 n=4.5 详情规格回归等 3 项）；Playwright 实测 facet 点击收敛 3 个、8×50×88 n=4.5 弹簧详情螺旋渲染正确、预览图 10 张全加载、移动端 390px 无溢出、**0 JS 错误**。
    - **R2-H 前置实测（v1.25）**：① 按用户要求**移除早期占位演示资源 #1 `hex-flange-bearing`**（DB 记录 Prisma 级联删除 + 私有桶 STL 与 4 张 turntable WebP 存储对象 + `.data/seed` 源包与 meta.json 一并清理，详情页确认 404；`verify:p0` 相应移除「无 specs 几何降级对照」断言，294→**293 项**）；② **GB/T 12221 结构长度数据核准**（多部件阀门前置，详见 §9.3 R2-H 与 `standard-catalog.ts` 阀门数据段注释）：确认现行版本为 GB/T 12221-2025（2005 版已于 2026-05-01 废止），表值以 2005 版原文四源交叉核准并落码（闸阀 62 档 + 截止阀 87 档数据模块 + `validateValveRow`，仅数据不入生成管线）；单测 73→**77 个**全过，`typecheck`、`rm -rf .next && pnpm build`、重启 Web 后 `verify:p0` **293 项全过**（首页 hero 181→180）。
    - **R2-H 第二步实测（v1.26）：2025 正式版口径重排**：① **原文获取**——openstd 因采标 ISO 5752:2021 涉版权不提供在线阅读；已获取 **GB/T 12221-202X 送审稿全文 PDF**（39 页有文字层，fmbz.com 直链，归档 `.data/standards/`）并用 pypdf 解析出表 1 基本系列全文、表 2 闸阀 PN、表 11 T/Y 截止阀 PN 全部数值；**正式版表号映射**由 bzchaxun 正式版目录页（角式截止阀=表 13/14、直通式止回阀=表 15/16 等可反推）+ ima.qq.com 正式版表 4 转载双重确认为**表 4=闸阀 PN、表 11=截止阀 PN**。② **关键差异定性**：ima 正式版表 4 的 PN25/40 系列 15 列 = 270/280/300/325（基本系列 15 真值），送审稿同列误填系列 26 值（290/310/350/400）——按正式版口径落码；2005 专属口径全部删除（闸阀 PN25/40 的系列 3 短系列与「4」档 140/152/…/502、截止阀 2005 短系列 108/117/…/698 与 152/178/…/711），新增 2025 口径（闸阀系列 14 中档 115/…/270、PN25/40 系列 26 加长 240/250/290/…/750；截止阀系列 14 短系列 DN10 起有值 115、PN25/40 系列 125 300/…/500，DN100 起）。③ **数据规模**：闸阀 **120 档**（PN10/16 各 40：s3 14 + s14 14 + s15 12；PN25/40 各 20：s15 10 + s26 10）+ 截止阀 **114 档**（PN10/16 各 30：s1 15 + s14 15；PN25/40 各 27：s1 15 + s14 6 + s125 6），PN10 与 PN16 同列同值一并收录，共 **234 档**；`valveSlug` 改带系列代号（`gate-valve-dn50-pn16-s3`），`valveSpecLabel` 标注系列中文语义。④ **运维事件**：verify:p0 连续 3 次 BUNDLE_INVALID 假阳性——根因为运行 11 小时、经历 macOS 休眠恢复的老 Worker 进程 `readLocalObject` 静默失败（新 tsx 进程同路径读取正常、上传文件确实落盘），**重启 Worker 即恢复**，非代码问题。⑤ 收口：单测 77 个全过（阀门 4 用例按 2025 口径重写：234 档 slug 唯一、PN10=PN16 同值、关键值抽查、20 组单调性、校验拒绝 10 负例）、`typecheck`、`rm -rf .next && pnpm build`、重启 Web 与 Worker 后 `verify:p0` **293 项全过**。
+   - **2D 图纸预览契约 v2 实测（v1.27，Step 1 单 DWG/截图）**：① 契约重构（库内 0 个 2D 资源、无迁移负担）：`meta.previews.first_page` 废弃改为 **`previews.pages`**（1–12 张 `previews/page_N.webp`，每张宽 ≤800、≤150KB、WebP）+ 可选 `previews.pdf`；**删除「DWG 必附 PDF 源变体」规则**（下载变体只保留 DWG，PDF 只作公开预览件）；`config/meta.schema.json`、`meta-schema.ts`、`validate.ts` 同步。② 预览自动派生（新增 `src/lib/drawing-preview.ts`，devDependency `mupdf` wasm + 既有 `cwebp`，质量 82→30 阶梯下调至 ≤153,600 B）：`preprocess` 2D 分支从人工源生成 `previews/page_1.webp`——**PDF 优先**（`previews/drawing.pdf` 第 1 页并回填 `previews.pdf`），否则用截图 `previews/first_page.png|jpg|jpeg`（宽 <800 拒绝；源截图不进 bundle）；每次清掉旧 `first_page.*`/`page_*.webp` 重新生成；两种源都没有直接报错。③ 夹具实测（`套管换热器.dwg` + 送审稿 PDF）：PDF 路径 → `page_1.webp` 800×1132 / 34,842 B / q82，bundle 校验 `ok=true`、`pdfKey=previews/drawing.pdf`；截图路径（1200 宽 PNG）→ 32,944 B，`ok=true`、`pdfKey=null`；两者 `entries` 均仅 `source:dwg:private` + 预览 public。④ 展示：`PreviewGallery`/`AssetCard` 2D 改 `object-contain`（按图纸宽高比、不裁切），无 PDF 时按钮自然隐藏。⑤ 收口：单测 **85 个**全过（新增 `drawing-preview` 3 个 + `validate-2d` 5 个）、`typecheck`、`rm -rf .next && pnpm build`、重启 Web 与 Worker 后 `verify:p0` **293 项全过**（首页 hero=180）；Worker 运行不加载 mupdf，Docker 镜像无需重建。**下一步（Step 2）**：ZIP 多 DWG（zip 源格式白名单 + 多页 `pages` + 解包配对校验）。
 
 ---
 
@@ -379,16 +380,16 @@ bundle.zip（解压后的目录结构）
     ├── turntable_2.webp
     ├── turntable_3.webp
     ├── turntable_4.webp
-    ├── drawing.pdf               # 2D 必要（路径写在 previews.pdf）
-    └── first_page.webp           # 2D 必要（first_page.jpg 亦可，扩展名与声明一致）
+    ├── drawing.pdf               # 2D 可选：真实 CAD 打印件（路径写在 previews.pdf，页面可放大看标注）
+    └── page_1.webp               # 2D 必要：preprocess 派生（宽 800、≤150KB；路径写在 previews.pages）
 ```
 
 | 产物 | 必要性 | 上限 / 硬性校验（代码强制） | 备注 |
 |---|---|---|---|
 | 下载原文件 `sources/` | 必要 | 单文件 ≤ **50 MB**（52,428,800 B）；扩展名白名单：`stl, obj, 3mf, step, glb, fbx, iges, sldprt, sldasm, f3d, blend, sat, dxf, dwg, pdf`；magic number 必须匹配；`sha256` 与 `byte_size` 与实文件一致 | 全部存私有桶。下载变体可含 `.glb` 源文件（≤50 MB，叫 `sources/*.glb`），与预览 GLB 区分 |
 | 4 张转台 WebP | 3D 必要 | 固定名 `previews/turntable_1..4.webp`；单张 ≤ **600 KB**、宽 ≥ **400**（schema 400–1600）、4 张合计 ≤ **2 MB**；magic `RIFF....WEBP` | 4 张缺一退回；像素尺寸须与 `meta.json` 声明完全一致 |
-| PDF | 2D 必要 | `previews/drawing.pdf`，magic `%PDF`；若下载含 `dwg`，**必须同时附 `pdf` 下载变体** | 供用户核对与下载 |
-| 低分辨率首屏图 | 2D 必要 | `previews/first_page.webp`（或 `.jpg`）；宽 ≤ **800**、≤ **150 KB**（153,600 B） | 尺寸与字节须与声明一致 |
+| 2D 预览页 `pages` | 2D 必要（1–12 页） | 固定名 `previews/page_N.webp`，每页宽 ≤ **800**、≤ **150 KB**（153,600 B）、WebP magic；由人工源经 `preprocess` 自动派生（真打印 `previews/drawing.pdf` 第 1 页优先，否则整张截图 `previews/first_page.png/.jpg`） | 尺寸与字节须与 `meta.previews.pages[]` 一致；不再接受手工成图与旧 `first_page` 字段 |
+| PDF 预览 `drawing.pdf` | 2D 可选 | `previews/drawing.pdf`，magic `%PDF`；有则页面显示「打开 PDF 图纸」 | 真 CAD 打印件；**不再作为下载变体**（下载变体只保留 DWG，PDF 仅公开预览件） |
 | 预览 GLB / SVG | **验证期禁收** | `previews/` 下出现 `.glb` 或 `.svg` 直接判 `INVALID_FORMAT`；`meta.previews.glb` 或 `svg` 声明也会被拒 | V1.1 才启用（届时 GLB ≤15 MB、≤200k 面、命名 `<自身 sha256 前16>.glb`） |
 | Zip 安全 | 强制 | 总解压量与文件数上限、单文件 ≤50 MB、禁路径穿越（`..` / 绝对路径）与符号链接异常 | 防 Zip 炸弹 |
 
@@ -409,7 +410,7 @@ bundle.zip（解压后的目录结构）
 | `units` | `mm` / `cm` / `m` / `in` / `ft` / `unitless` | 是 | 单位 |
 | `geometry` | 3D 必须为 `geometry3d`；2D 为 `geometry2d` 或 `null` | 是 | `geometry3d` **仅允许且必须** `poly_count`(整数)、`bbox`(3 个正数数组 `[x,y,z]`)、`is_watertight`(布尔)、`is_printable`(布尔)——多一个字段即报错！ |
 | `classification` | `{categories: string[](1–3 个，slug 路径正则 `^[a-z0-9]+(?:-[a-z0-9]+)*(?:/...)?$`，最多两层), tags: string[](1–20 个，唯一，单个 ≤40 字)}` | 是 | `categories` 中的 slug 必须已存在于数据库 `categories` 表，否则 Worker 以 `CATEGORY_NOT_FOUND` 退回；校验通过后 Worker 以此字段为准自动挂载/纠正 `asset_categories` |
-| `previews` | 3D 必填 `turntable`（恰 4 项，每项 `{file: "previews/turntable_N.webp", width(400–1600), height(400–1600), bytes}`）；2D 必填 `pdf`（路径）与 `first_page`（`{file, width(1–800), height, bytes}`） | 是 | `preprocess` 会自动填准尺寸与字节 |
+| `previews` | 3D 必填 `turntable`（恰 4 项，每项 `{file: "previews/turntable_N.webp", width(400–1600), height(400–1600), bytes}`）；2D 必填 `pages`（1–12 项 `{file: "previews/page_N.webp", width(1–800), height, bytes}`），可选 `pdf`（`previews/drawing.pdf`） | 是 | `preprocess` 会自动填准尺寸与字节（2D 预览由人工 PDF/截图自动派生） |
 
 ### 8.3 服务端校验顺序与原因码（Worker）
 
@@ -421,7 +422,7 @@ bundle.zip（解压后的目录结构）
 | 4 | 本地按需杀毒结论（当前写 `scan_status='clean'`；开放投稿时在此加 ClamAV） | `SCAN_INFECTED` |
 | 5 | `sha256` 比对与 `asset_blobs` 去重入库 | `HASH_MISMATCH` |
 | 6 | `meta.json` JSON Schema + GLB/SVG 拒绝规则 | `META_INVALID` |
-| 7 | 必要预览存在性、尺寸、字节、单张/合计上限、DWG 附 PDF | `MISSING_REQUIRED_PREVIEW` |
+| 7 | 必要预览存在性、尺寸、字节、单张/合计上限 | `MISSING_REQUIRED_PREVIEW` |
 | 8 | 声明的哈希/字节/尺寸与实文件一致性、缺源文件；`classification.categories` 中 slug 在 `categories` 表存在性检查（位于对象落盘前） | `META_MISMATCH` / `MISSING_SOURCE` / `CATEGORY_NOT_FOUND`（`preview_fail_reason` 形如 `CATEGORY_NOT_FOUND:<slug>`） |
 | 9 | 写 `asset_blobs`/`asset_files`/`asset_previews`、按 meta 同步 `asset_categories` 与 title/summary/tags 等字段并置 `reviewed`（失败置 `rejected` + 原因） | — |
 
@@ -431,9 +432,9 @@ bundle.zip（解压后的目录结构）
 
 1. 建目录 `<slug>/sources` 与 `<slug>/previews`：
    - 3D：导出 STL/STEP 等到 `sources/`；渲染 4 个视角转台图转 WebP（如 `cwebp -q 82 in.png -o previews/turntable_1.webp`）。本地几何可用脚本做水密自检（无向边出现 2 次、正反向各一次）。
-   - 2D：DWG/DXF 本地打印成 `previews/drawing.pdf`，首页转 `first_page.webp`（宽 ≤800，≤150 KB）；若下载也提供 PDF，把同份 PDF 放 `sources/`。
+   - 2D：只放 `sources/<name>.dwg` 与人工预览源（二选一，PDF 优先）：真 CAD 打印的 `previews/drawing.pdf`（页面可放大看标注），或整张图纸截图 `previews/first_page.png` / `.jpg`（宽 ≥800，无 PDF 时兜底）；`previews/page_1.webp` 由 `preprocess` 自动派生（800 宽、≤150KB、WebP），截图源不进 bundle；下载变体只保留 DWG，不再向 `sources/` 复制 PDF。
 2. 手工写初版 `meta.json`，**先填好人工字段**：`title`、`summary`、`kind`、`source`、`license`、`formats`（填 `file` 与 `software`/`software_version`，sha256 脚本会覆盖）、`units`、`geometry`（3D 填实测 `poly_count`/`bbox`/`is_watertight`/`is_printable`——**`preprocess` 只在 `geometry` 为空时才自动填**，若已存在则不覆盖，务必与 STL 一致）、`classification`。
-3. 运行 `pnpm preprocess <slug 目录路径>`：脚本重写 `formats` 的哈希/字节、`previews.turntable`（或 `first_page`/`pdf`）的实测尺寸与字节 → 用 AJV 预校验 JSON Schema → 调系统 `zip` 在同级目录产出 `<目录名>.bundle.zip`（zip 时若出现 `file rollback is not tracked` 提示属环境提示，不影响产物）。
+3. 运行 `pnpm preprocess <slug 目录路径>`：脚本重写 `formats` 的哈希/字节、`previews.turntable`（3D）或 `pages`/`pdf`（2D）的实测尺寸与字节 → 用 AJV 预校验 JSON Schema → 调系统 `zip` 在同级目录产出 `<目录名>.bundle.zip`（zip 时若出现 `file rollback is not tracked` 提示属环境提示，不影响产物）。
 4. 打开 http://localhost:3000/admin/ → 「上传新资源」拖入 `bundle.zip`（slug/title 会自动预填，分类可留空由 Worker 按 `meta.json` 自动挂载）→ 点击上传并校验 → 通过后点击「发布」；到前台详情页点击「下载 STL」确认浏览器下载文件名为 `<slug>.stl` 且 SHA-256 一致。
    - 被退回（`rejected`）的资源在列表点「重传」直接往原资源传新包重新校验（修正 `meta.json` 后重打 zip 即可，不要新建重复草稿）；已下架（`unpublished`）资源不改文件可直接点「重新上架」，改文件点「重传」。
 
@@ -519,6 +520,7 @@ bundle.zip（解压后的目录结构）
 | R2-F | 标准件系列扩充：GB/T 70.1-2008 内六角圆柱头螺钉 M6–M16 × 4 长度共 20 个（紧固件 8→28）；GB/T 1356-2001 标准齿廓直齿圆柱齿轮 m=1/2/3/4 × z=20/28/36 共 12 个（填充空分类 `mechanical/gears`，精确渐开线展成齿廓）。多部件阀门扩充（截止阀/闸阀，须先核准 GB/T 12221 结构长度）留待后续 | ✅ 已完成（v1.23） | 70 单测、291 项 `verify:p0`、Playwright facet/详情/移动端 0 报错 |
 | R2-G | 填充最后一个空分类：GB/T 2089-2009 YA 型圆柱螺旋压缩弹簧 9 组 (d,D) × n=2.5/4.5/6.5 共 27 个（表 2 双公式交叉核准；CAD 内核新增 `addHelixSweep` 螺旋管扫掠）。多部件阀门（截止阀/闸阀，须先核准 GB/T 12221）留待后续 | ✅ 已完成（v1.24） | 73 单测、294 项 `verify:p0`、Playwright facet/详情/移动端 0 报错 |
 | R2-H | 多部件阀门（法兰闸阀/截止阀）：**第一步 GB/T 12221-2025 数据核准 + 2025 口径重排已完成（v1.25/v1.26）**——现行版本 GB/T 12221-2025（2005 版 2026-05-01 废止，修改采用 ISO 5752:2021）；正式版表号 **表 4=闸阀 PN、表 11=截止阀 PN**（bzchaxun 正式版目录 + ima 正式版表 4 双重确认）；表值以送审稿全文 PDF（归档 `.data/standards/`）↔ ima 正式版表 4 ↔ zgbfw 差异解读三源交叉，送审稿 PN25/40 系列 15 列误填已按正式版修正；**阀门数据 234 档按 2025 口径落码**（闸阀 120：PN10/16=[s3 短+s14 中+s15 长]、PN25/40=[s15+s26]；截止阀 114：PN10/16=[s1 长+s14 短]、PN25/40=[s1+s14(DN100 起)+s125(DN100 起)]），`valveSlug` 带系列代号、`validateValveRow` 按列结构校验；2005 专属口径（闸阀 PN25/40 短系列与「4」档、截止阀 2005 短系列）已全部删除。同轮按用户要求移除占位演示 #1 `hex-flange-bearing`（DB+存储+seed 全清）。**第三步（建模上架）待办**：设计阀体/阀盖/手轮多部件建模与内部流道取舍（复用 `addRevolvedRing`/`addElbow` 等原语），经 `catalog:build` 管线上架 234 档 | 🚧 进行中（数据核准 ✅、2025 口径重排 ✅） | 77 单测、293 项 `verify:p0`、首页 hero=180 |
+| R2-I | 2D 图纸预览契约 v2（Step 1 单 DWG/截图）：`previews.pages`（1–12 页 ≤800 宽/≤150KB）替代 `first_page`、`previews.pdf` 改可选、删除「DWG 必附 PDF 源变体」（下载变体只留 DWG）；`preprocess` 自动从人工真打印 PDF（优先）或整张截图派生 `page_1.webp`（`mupdf` wasm + `cwebp` 质量阶梯）；2D 画廊/卡片改 `object-contain` 不裁切。ZIP 多 DWG（Step 2）待办 | ✅ 已完成（v1.27） | 85 单测、293 项 `verify:p0`、PDF/截图双路径夹具 bundle 真实校验通过 |
 
 ---
 
@@ -534,6 +536,7 @@ bundle.zip（解压后的目录结构）
 ---
 
 ## 修订记录
+- v1.27（2027-01-01）：**2D 图纸预览契约 v2（Step 1：单 DWG + 截图两种人工源跑通）**。① `meta.previews.first_page` 废弃，改为 `pages`（1–12 张 `previews/page_N.webp`，每张宽 ≤800、≤150KB、WebP）必填，`pdf` 可选；`validate.ts` 2D 分支按页校验（slot=`page_N`）；删除「formats 含 dwg 必须含 pdf 源变体」规则——下载变体只保留 DWG，`drawing.pdf` 仅作公开预览件；`config/meta.schema.json` 与 `meta-schema.ts` 同步（旧 `first_page` 契约被拒）。② 新增 `src/lib/drawing-preview.ts`：`renderPdfFirstPageToPreview`（mupdf wasm 渲染 PDF 第 1 页，目标宽 800，自动修正缩放取整）与 `screenshotToPreview`（PNG/JPEG，原图宽 <800 拒绝），共享 `encodeWebpUnderLimit`（`cwebp` 质量 82→30 阶梯，≤153,600B；缺少 cwebp 给明确报错）；新增 devDependency `mupdf@1.28.6`（仅本地 preprocess 使用，Worker 运行不加载）。③ `preprocess.ts`：2D 分支清除旧 `first_page.*`/`page_*.webp` 后由人工源派生 `previews/page_1.webp`（`previews/drawing.pdf` 优先并回填 `previews.pdf`；否则 `previews/first_page.png/.jpg/.jpeg` 截图源），两者皆缺报错；截图源排除出 bundle；`sources/` 文件排序稳定；`formats` 不再自动复制 PDF。④ 前端：`PreviewGallery` 按 `kind="2d"` 用 `aspectRatio + object-contain` 完整显示、不裁切；`AssetCard` 2D 缩略图改 `object-contain` 白底；无 PDF 时「打开 PDF 图纸」按钮自然隐藏。⑤ 验证：新增 `tests/drawing-preview.test.ts`（3）与 `tests/validate-2d.test.ts`（5），全量 **85 单测**通过；夹具（`套管换热器.dwg` + 送审稿 PDF / 1200 宽 PNG 截图）双路径 `pnpm preprocess` 产出 bundle 经真实 `validateBundle` 均 `ok=true`（800×1132 / 34,842B 与 32,944B）；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 与 Worker 后 `verify:p0` **293 项全过**。Token 未改。下一步 Step 2：ZIP 多 DWG（zip 源格式 + 多页 pages + 解包配对）。
 - v1.26（2027-01-01）：**R2-H 第二步——GB/T 12221-2025 原文获取与 2025 口径数据重排**。① 原文获取：openstd 官方因采标 ISO 5752:2021 涉版权不提供在线阅读（spc.org.cn 在线阅读 80 元）；获取 **GB/T 12221-202X 送审稿全文 PDF**（39 页有文字层，fmbz.com 直链，归档 `.data/standards/GB-T-12221-202X-送审稿-fmbz.pdf`，gitignored），pypdf 提取表 1 基本系列（1-24、25-71、91-132）全文与表 2 闸阀 PN、表 11 T/Y 截止阀 PN 全部数值；正式版表号映射由 bzchaxun 正式版目录页 + ima.qq.com 正式版表 4 转载双重确认（表 4=闸阀 PN、表 11=截止阀 PN）。② 关键差异定性：ima 正式版表 4 PN25/40 系列 15 列 = 270/280/300/325（基本系列 15 真值），送审稿同列误填系列 26 值（290/310/350/400），按正式版口径落码；差异解读（zgbfw，依据两版原文）确认表 4~18 与旧版对应系列基本一致。③ **阀门数据按 2025 版重排（standard-catalog.ts 阀门段整段重写）**：闸阀 **120 档**——PN6/10/16=[系列3 短 102/108/…/356 + 系列14 中 115/…/270 + 系列15 长（DN25 起 120/140、DN40 起 240/…/500）]、PN25/40=[系列15（DN40 起）+ 系列26 加长 240/250/290/310/350/400/450/550/650/750]；截止阀 **114 档**——PN10/16=[系列1 长 130/130/…/850 + 系列14 短（DN10 起有值 115/…/270）]、PN25/40=[系列1 + 系列14（DN100 起）+ 系列125（DN100 起 300/…/500）]；PN10 与 PN16 同列同值一并收录；2005 专属口径全部删除（闸阀 PN25/40 系列3 短系列与「4」档 140/152/…/502、截止阀 2005 短系列 108/117/…/698 与 152/178/…/711）。`ValveSeries` 改为基本系列代号（s1/s3/s14/s15/s26/s125），`valveSlug` 带系列代号（`gate-valve-dn50-pn16-s3`），`valveSpecLabel` 中文系列语义，`validateValveRow` 按表 4/表 11 列结构校验（收录集合、DN 下限、比例 [0.5·DN, 15·DN]——闸阀系列14 DN300=270 < DN 为标准原值故下界放宽）。暂仅数据不入生成管线。④ **运维事件与修复**：verify:p0 连续 3 次在「Admin 上传真实法兰 bundle → Worker 9 步校验」步骤假阳性失败（BUNDLE_INVALID）——排查链：存储层写读自测正常 → 最小 HTTP 复现（create 201 → upload 200 且文件落盘 72904 bytes → complete 200 → t+1s rejected BUNDLE_INVALID）→ 独立 tsx 进程同路径读取正常 → 定位为**运行 11 小时、经历 macOS 休眠恢复的老 Worker 进程 readLocalObject 静默失败**（catch 路径无日志行，日志只见 job done 无结果行）；**重启 Worker 即恢复**，非代码问题。⑤ 收口：单测 77 个全过（阀门 4 用例按 2025 口径重写：234 档 slug 唯一、PN10=PN16 同值断言、关键值抽查覆盖 6 系列、20 组单调性、校验拒绝 10 负例）；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 与 Worker 后 `verify:p0` **293 项全过**（首页 hero=180）。**下一步（R2-H 第三步）**：阀体/阀盖/手轮多部件建模与内部流道取舍，经 catalog:build 管线上架。Token 未改。① 应用户要求移除 `hex-flange-bearing`（#1）：Prisma 级联删 DB 记录、删私有桶 STL 与 4 张 turntable WebP、清 `.data/seed` 源包与 meta.json，详情页 404 确认；`verify:p0` 移除「无 specs 几何降级对照」断言（294→293），`backfill-specs.ts` 注释同步。② GB/T 12221 核准：全国标准信息公共服务平台确认 **2005 版已废止（2026-05-01）、现行 GB/T 12221-2025**（修改采用 ISO 5752:2021）；表值以 2005 版标准原文全文转录（syswgw、valve-platform 两镜像）↔ book118 Excel 整理版 ↔ yingdufm 转载四源逐值交叉一致，2026 年工程实践（Z41H PN16 DN50=178、DN100=229）佐证短系列数值在 2025 版延续；2025 版差异解读确认表值基本一致、改动集中在表格组织/磅级/形位公差（>DN600 法兰直通截止阀删除，库内只到 DN300 不受影响）。③ 数据落码：`standard-catalog.ts` 新增阀门数据段（闸阀表 7 → 62 档：PN16/PN25 共用「1.0~2.5」档短系列 108/117/…/356 与长系列 240/250/…/500（DN40 起）、PN40「4」档 140/152/…/502；截止阀表 14 直通式 → 87 档：PN16「1.0~2.0」短系列 + PN25/PN40 共用「2.5~5.0」短系列 + 三档共用长系列 130/130/150/…/850；`valveSlug`/`valveSpecLabel`/`validateValveRow`（PN40 闸阀单系列、闸阀长系列 DN≥40、截止阀短系列 DN≥15、长度比例 [DN,15·DN]）。暂仅数据不入生成管线。④ 收口：单测新增 4 用例 73→**77 个**全过（行数与 slug 唯一 149、关键值抽查、单调性、校验拒绝）；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 后 `verify:p0` **293 项全过**（首页 hero=180）。**开放项**：建模上架前须获取 GB/T 12221-2025 原文 PDF 逐值复核并确认新版表号。Token 未改，Worker 未改无需重启。
 
 - v1.24（2027-01-01）：**R2-G 弹簧目录化填充最后一个空分类（27 个）**。① 尺寸核准：GB/T 2089-2009 表 2 YA 型（冷卷两端圈并紧磨平），mechtool.cn 全表与标准原文 PDF（深圳大学镜像）文本逐值核对一致，并经刚度公式 `F'=G·d⁴/(8D³n)`（G=78,500 MPa）与千件重公式 `m=π²/4·ρ·d²·D·(n+2)`（ρ=7.85 g/cm³、n1=n+2）双公式交叉验证 27 行全部取整级吻合；(12,80) 组合第三方表数据异常未收录，热卷 YB 型不在范围。② CAD 内核：`MeshBuilder.addHelixSweep` 均匀螺旋管扫掠（r̂=(cosθ,sinθ,0) 与螺旋切向天然正交、binormal=T×r̂ 截面框架、相邻环逐边配对连接、端面垂直簧丝扇形收口），水密流形；体积与多边形离散理论值（正十六边形截面 × 环间弦长路径）系统差约 1.0%（弦切倾角，全规格稳定），阈值 1.5%。③ 建模口径：总圈数 n1=n+2、等效均匀节距 p=(H0−d)/n1（H0=n·t+d 标准口径的均匀化近似，notes 注明端圈并紧不均与磨平削平未建）；校验含刚度/质量表值公式回归（F' 容差容纳 ≥10 整数显示取整）、并死节距 p≤d、并紧高度、行程、旋绕比 D>2d。④ 上架与收口：27/27 零失败（#268–294），published **154→181**，弹簧分类 27（24+3 分页）；修复 slug 大写 D 违反 `^[a-z0-9-]+$` 改为 `spring-ya-{d}x{D}-n{nn}`（p 表小数点）；`verify:p0` 新增 3 项断言累计 **294 项全过**（初版断言漏算 27>24 触发分页、slug 正则 `p?` 前后数字缺陷，已修正）；73 单测全过；`typecheck`、`rm -rf .next && pnpm build`、重启 Web 通过；Playwright 实测分类/facet 点击收敛/详情渲染/移动端无溢出/0 JS 错。Token 未改，Worker 未改无需重启。

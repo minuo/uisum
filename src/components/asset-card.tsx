@@ -41,14 +41,20 @@ export function AssetCard({
 }) {
   return (
     <a href={`/assets/${slug}/`} className="group flex flex-col" title={summary ? `${title} — ${summary}` : title}>
-      <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-[#f3f4f6] transition-all duration-300 group-hover:shadow-[0_12px_30px_rgba(24,25,28,0.10)] group-hover:-translate-y-0.5">
+      <div
+        className={`relative aspect-square w-full overflow-hidden rounded-2xl transition-all duration-300 group-hover:shadow-[0_12px_30px_rgba(24,25,28,0.10)] group-hover:-translate-y-0.5 ${
+          kind === "3d" ? "bg-[#f3f4f6]" : "bg-white ring-1 ring-slate-100"
+        }`}
+      >
         {thumbUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={thumbUrl}
             alt={title}
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
+            className={`h-full w-full transition-transform duration-300 ease-out group-hover:scale-[1.06] ${
+              kind === "3d" ? "object-cover" : "object-contain"
+            }`}
           />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-400">

@@ -191,15 +191,20 @@
           "type": "string",
           "pattern": "^previews/[^/]+\\.pdf$"
         },
-        "first_page": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["file", "width", "height", "bytes"],
-          "properties": {
-            "file": { "type": "string", "pattern": "^previews/first_page\\.(webp|jpg)$" },
-            "width": { "type": "integer", "minimum": 1, "maximum": 800 },
-            "height": { "type": "integer", "minimum": 1 },
-            "bytes": { "type": "integer", "minimum": 1, "maximum": 153600 }
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "width", "height", "bytes"],
+            "properties": {
+              "file": { "type": "string", "pattern": "^previews/page_[1-9][0-9]*\\.webp$" },
+              "width": { "type": "integer", "minimum": 1, "maximum": 800 },
+              "height": { "type": "integer", "minimum": 1 },
+              "bytes": { "type": "integer", "minimum": 1, "maximum": 153600 }
+            }
           }
         },
         "svg": {
@@ -223,7 +228,7 @@
       "if": { "properties": { "kind": { "const": "2d" } }, "required": ["kind"] },
       "then": {
         "properties": {
-          "previews": { "required": ["pdf", "first_page"] }
+          "previews": { "required": ["pages"] }
         }
       }
     }
