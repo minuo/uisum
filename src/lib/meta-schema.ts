@@ -44,7 +44,7 @@ export interface MetaJson {
     turntable?: Array<{ file: string; width: number; height: number; bytes: number }>;
     glb?: { file: string; poly_count: number; texture_count: number };
     pdf?: string;
-    // 2D 图纸预览页（1..12 张，每张宽 ≤800、≤150KB；由 drawing.pdf 首页或人工截图派生）
+    // 2D 图纸预览页（1..40 页，每页宽 ≤800、≤150KB；由多页 drawing.pdf 或人工截图派生）
     pages?: Array<{ file: string; width: number; height: number; bytes: number }>;
     svg?: string;
   };

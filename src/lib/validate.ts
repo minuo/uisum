@@ -50,6 +50,7 @@ const MIME: Record<string, string> = {
   sat: "application/octet-stream",
   dxf: "application/dxf",
   dwg: "application/acad",
+  zip: "application/zip",
   pdf: "application/pdf",
   webp: "image/webp",
   jpg: "image/jpeg",

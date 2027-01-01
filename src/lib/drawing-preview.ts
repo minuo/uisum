@@ -14,6 +14,8 @@ import { imageSize } from "image-size";
 export const DRAWING_PREVIEW = {
   width: 800,
   maxBytes: 150 * 1024,
+  // 与 config/meta.schema.json 的 previews.pages.maxItems 保持一致
+  maxPages: 40,
   qualityLadder: [82, 78, 74, 70, 65, 60, 55, 50, 45, 40, 35, 30],
 } as const;
 
@@ -25,13 +27,14 @@ export interface DrawingPreview {
   quality: number;
 }
 
-function renderFirstPage(
+function renderPage(
   mupdf: typeof import("mupdf"),
   doc: import("mupdf").Document,
+  pageIndex: number,
   targetWidth: number,
 ): { png: Buffer; width: number; height: number } {
   if (doc.countPages() < 1) throw new Error("文件中没有可渲染的页面");
-  const page = doc.loadPage(0);
+  const page = doc.loadPage(pageIndex);
   const bounds = page.getBounds();
   const sourceWidth = bounds[2] - bounds[0];
   if (!(sourceWidth > 0)) throw new Error("页面尺寸无效");
@@ -86,17 +89,44 @@ function toPreview(png: Buffer, fallbackWidth: number, fallbackHeight: number): 
   };
 }
 
-/** 真实打印 PDF 的第 1 页 → 800 宽 WebP */
-export async function renderPdfFirstPageToPreview(pdf: Buffer): Promise<DrawingPreview> {
-  const mupdf = await import("mupdf");
-  let doc: import("mupdf").Document;
+function openPdf(mupdf: typeof import("mupdf"), pdf: Buffer): import("mupdf").Document {
   try {
-    doc = mupdf.Document.openDocument(pdf, "application/pdf");
+    return mupdf.Document.openDocument(pdf, "application/pdf");
   } catch {
     throw new Error("无法解析 PDF（请确认为真实 CAD 打印导出的有效 PDF）");
   }
-  const rendered = renderFirstPage(mupdf, doc, DRAWING_PREVIEW.width);
+}
+
+/** 真实打印 PDF 的第 1 页 → 800 宽 WebP */
+export async function renderPdfFirstPageToPreview(pdf: Buffer): Promise<DrawingPreview> {
+  const mupdf = await import("mupdf");
+  const doc = openPdf(mupdf, pdf);
+  const rendered = renderPage(mupdf, doc, 0, DRAWING_PREVIEW.width);
   return toPreview(rendered.png, rendered.width, rendered.height);
+}
+
+/**
+ * 真实打印 PDF 的每一页 → 800 宽 WebP（一页一图框；多页图纸直接按页数出多张预览）。
+ * 页数超过上限（默认 40）直接拒绝，避免单资源预览页无限膨胀。
+ */
+export async function renderPdfPagesToPreviews(
+  pdf: Buffer,
+  options: { maxPages?: number } = {},
+): Promise<DrawingPreview[]> {
+  const maxPages = options.maxPages ?? DRAWING_PREVIEW.maxPages;
+  const mupdf = await import("mupdf");
+  const doc = openPdf(mupdf, pdf);
+  const count = doc.countPages();
+  if (count < 1) throw new Error("PDF 中没有可渲染的页面");
+  if (count > maxPages) {
+    throw new Error(`PDF 共 ${count} 页，超过单资源预览页数上限 ${maxPages}；请拆分图纸或精简页数后再试`);
+  }
+  const previews: DrawingPreview[] = [];
+  for (let index = 0; index < count; index++) {
+    const rendered = renderPage(mupdf, doc, index, DRAWING_PREVIEW.width);
+    previews.push(toPreview(rendered.png, rendered.width, rendered.height));
+  }
+  return previews;
 }
 
 /** 人工截图（PNG/JPEG）→ 800 宽 WebP；原图宽 < 800 直接拒绝（放大必糊） */
@@ -120,6 +150,6 @@ export async function screenshotToPreview(
   } catch {
     throw new Error("无法解析截图（仅支持 PNG / JPEG）");
   }
-  const rendered = renderFirstPage(mupdf, doc, DRAWING_PREVIEW.width);
+  const rendered = renderPage(mupdf, doc, 0, DRAWING_PREVIEW.width);
   return toPreview(rendered.png, rendered.width, rendered.height);
 }

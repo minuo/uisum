@@ -91,7 +91,7 @@
         "properties": {
           "format": {
             "type": "string",
-            "enum": ["stl", "obj", "3mf", "step", "glb", "fbx", "iges", "sldprt", "sldasm", "f3d", "blend", "sat", "dxf", "dwg", "pdf"]
+            "enum": ["stl", "obj", "3mf", "step", "glb", "fbx", "iges", "sldprt", "sldasm", "f3d", "blend", "sat", "dxf", "dwg", "zip", "pdf"]
           },
           "file": {
             "type": "string",
@@ -194,7 +194,7 @@
         "pages": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 12,
+          "maxItems": 40,
           "items": {
             "type": "object",
             "additionalProperties": false,

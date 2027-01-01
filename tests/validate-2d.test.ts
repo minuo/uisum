@@ -116,4 +116,43 @@ describe("2D 契约 v2（pages 必填、pdf 可选、下载变体仅 DWG）", ()
     );
     expect(result.failReasons).toContain("META_MISMATCH");
   });
+
+  it("ZIP 图纸包作为唯一下载变体 + 多页预览通过校验（Step 2）", async () => {
+    const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.alloc(32)]);
+    const pages = [1, 2].map((n) => ({
+      file: `previews/page_${n}.webp`,
+      width: 800,
+      height: 565,
+      bytes: pageWebp.length,
+    }));
+    const meta = meta2d({
+      formats: [{ format: "zip", file: "sources/heat-exchanger.zip", software: "AutoCAD", software_version: "2024" }],
+      previews: { pages },
+    });
+    const result = await validateBundle(
+      make2dBundle(meta, {
+        "sources/heat-exchanger.zip": zip,
+        "previews/page_1.webp": pageWebp,
+        "previews/page_2.webp": pageWebp,
+      }),
+    );
+    expect(result.failReasons).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.entries.filter((e) => e.role === "source")).toMatchObject([
+      { format: "zip", mimeType: "application/zip", bucketKind: "private", variantName: "heat-exchanger.zip" },
+    ]);
+    expect(result.sheets.map((s) => s.slot)).toEqual(["page_1", "page_2"]);
+  });
+
+  it("预览页数上限 40：40 页可接受，41 页被 schema 拒绝", () => {
+    const pages = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        file: `previews/page_${i + 1}.webp`,
+        width: 800,
+        height: 565,
+        bytes: pageWebp.length,
+      }));
+    expect(validateMetaJson(meta2d({ previews: { pages: pages(40) } })).ok).toBe(true);
+    expect(validateMetaJson(meta2d({ previews: { pages: pages(41) } })).ok).toBe(false);
+  });
 });

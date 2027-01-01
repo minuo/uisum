@@ -1,5 +1,5 @@
 export const SOURCE_FORMATS = [
-  "stl", "obj", "3mf", "step", "glb", "fbx", "iges", "sldprt", "sldasm", "f3d", "blend", "sat", "dxf", "dwg", "pdf",
+  "stl", "obj", "3mf", "step", "glb", "fbx", "iges", "sldprt", "sldasm", "f3d", "blend", "sat", "dxf", "dwg", "zip", "pdf",
 ] as const;
 
 export type SourceFormat = (typeof SOURCE_FORMATS)[number];
@@ -46,6 +46,9 @@ export function checkMagicNumber(data: Buffer, ext: string): boolean {
       return /^\s*0\s*\r?\nSECTION/.test(ascii(data));
     case "dwg":
       return /^AC(10|12|14|15|18|21|24|27|28|32|33|34|35|36|37|38|41|42|43|44|45|47|48|49|50|51|52|53|54|55|56|57|58|59|6[0-9])\d?/.test(ascii(data));
+    case "zip":
+      // 2D 图纸打包（多 DWG）：标准 ZIP 本地文件头 / 空归档目录结束标记
+      return data.length >= 4 && data.subarray(0, 2).toString("ascii") === "PK" && (data[2] === 3 || data[2] === 5) && (data[2] === 5 ? data[3] === 6 : data[3] === 4);
     case "pdf":
       return ascii(data).startsWith("%PDF-");
     case "webp":

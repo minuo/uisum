@@ -7,13 +7,14 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { imageSize } from "image-size";
 import { extensionOf } from "../lib/magic";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 import { BUNDLE_LIMITS } from "../lib/bundle";
-import { renderPdfFirstPageToPreview, screenshotToPreview } from "../lib/drawing-preview";
+import { DRAWING_PREVIEW, renderPdfPagesToPreviews, screenshotToPreview, type DrawingPreview } from "../lib/drawing-preview";
+import { inspectDrawingZip } from "../lib/drawing-archive";
 
 function sha256(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
@@ -56,6 +57,23 @@ function stlGeometry(data: Buffer): { poly_count: number; bbox: [number, number,
   return { poly_count: count / 3, bbox: bbox() };
 }
 
+/** 多页截图源：previews/shot_1.png、shot_2.png…（须从 1 连续编号，每页一个文件） */
+function listShotSources(previewsDir: string): Array<{ full: string; n: number }> {
+  const found = readdirSync(previewsDir)
+    .map((f) => {
+      const match = /^shot_(\d+)\.(png|jpe?g)$/i.exec(f);
+      return match ? { full: path.join(previewsDir, f), short: f, n: Number(match[1]) } : null;
+    })
+    .filter((x): x is { full: string; short: string; n: number } => x !== null)
+    .sort((a, b) => a.n - b.n);
+  for (let i = 0; i < found.length; i++) {
+    if (found[i]!.n !== i + 1) {
+      throw new Error(`多页截图须从 shot_1 起连续编号（每页一个文件），当前：${found.map((x) => x.short).join("、")}`);
+    }
+  }
+  return found.map((x) => ({ full: x.full, n: x.n }));
+}
+
 async function main(): Promise<void> {
   const dir = process.argv[2];
   if (!dir || !existsSync(dir)) {
@@ -85,12 +103,44 @@ async function main(): Promise<void> {
         .filter((f) => !f.startsWith("."))
         .sort()
     : [];
+  // 2D ZIP 图纸包（多 DWG）：单一下载变体，文件名归一到 <slug>.zip；打包前先清点（白名单 DWG + 忽略随附文件）
+  let renamedFrom: string | null = null;
+  const zipSources = sourceFiles.filter((f) => extensionOf(f) === "zip");
+  if (meta.kind !== "2d" && zipSources.length > 0) {
+    throw new Error("ZIP 图纸包仅支持 kind 为 2d 的资源");
+  }
+  if (meta.kind === "2d" && zipSources.length > 0) {
+    if (zipSources.length > 1) {
+      throw new Error(`sources/ 只能放一个 ZIP 图纸包，当前有 ${zipSources.length} 个：${zipSources.join("、")}`);
+    }
+    if (sourceFiles.length > 1) {
+      throw new Error(`2D 资源使用 ZIP 图纸包时，sources/ 内只放这一个 zip（其余文件请并入压缩包）：${sourceFiles.join("、")}`);
+    }
+    const zipName = zipSources[0]!;
+    if (zipName !== `${slug}.zip`) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
+        throw new Error("slug 需为 ASCII（字母/数字/点/下划线/连字符），ZIP 下载变体名依赖 slug");
+      }
+      renamedFrom = zipName;
+      renameSync(path.join(sourcesDir, zipName), path.join(sourcesDir, `${slug}.zip`));
+      sourceFiles[0] = `${slug}.zip`;
+      console.log(`ZIP 已重命名为规范下载名：${zipName} → ${slug}.zip`);
+    }
+    const inspection = await inspectDrawingZip(readFileSync(path.join(sourcesDir, `${slug}.zip`)));
+    const ignoredNote =
+      inspection.ignored.length > 0 ? `；忽略 ${inspection.ignored.length} 个随附文件：${inspection.ignored.join("、")}` : "";
+    console.log(
+      `ZIP 图纸包校验通过：${inspection.dwgs.length} 个 DWG（${inspection.dwgs.map((d) => d.name).join("、")}）${ignoredNote}`,
+    );
+  }
   meta.formats = sourceFiles.map((file) => {
     const data = readFileSync(path.join(sourcesDir, file));
     if (data.length > BUNDLE_LIMITS.maxSingleFileBytes) {
       throw new Error(`单文件超过 50 MB：${file}`);
     }
-    const existing = meta.formats.find((f) => f.file === `sources/${file}`);
+    const existing =
+      meta.formats.find((f) => f.file === `sources/${file}`) ??
+      (renamedFrom ? meta.formats.find((f) => f.file === `sources/${renamedFrom}`) : undefined);
     return {
       format: extensionOf(file),
       file: `sources/${file}`,
@@ -122,40 +172,65 @@ async function main(): Promise<void> {
     }
     meta.previews = previews;
   } else {
-    // 2D v2：预览只由人工提供的「真实 CAD 打印 PDF」或「整张图纸截图」派生，不接受手工成图。
-    // 优先级：previews/drawing.pdf（推荐，可页面放大看标注）> previews/first_page.png|jpg（截图兜底）。
+    // 2D v2：预览只由人工提供的「真实 CAD 打印 PDF（可多页，一页一图框）」或「整张图纸截图」派生，不接受手工成图。
+    // 优先级：previews/drawing.pdf（逐页 → page_N）> 多张截图 previews/shot_N.* > 单张截图 previews/first_page.*。
     if (!existsSync(previewsDir)) {
-      throw new Error("2D 资源缺少 previews/ 目录：请放入真实打印的 previews/drawing.pdf 或整张图纸截图 previews/first_page.png / .jpg");
+      throw new Error("2D 资源缺少 previews/ 目录：请放入真实打印的 previews/drawing.pdf 或整张图纸截图");
     }
     for (const f of readdirSync(previewsDir)) {
       // 清掉上一轮派生与旧版单图产物，确保每次都从源重新生成
       if (/^page_\d+\.webp$/.test(f) || f === "first_page.webp") rmSync(path.join(previewsDir, f), { force: true });
     }
     const pdfPath = path.join(previewsDir, "drawing.pdf");
-    const shotPath = ["first_page.png", "first_page.jpg", "first_page.jpeg"]
+    const shots = listShotSources(previewsDir);
+    const singleShot = ["first_page.png", "first_page.jpg", "first_page.jpeg"]
       .map((f) => path.join(previewsDir, f))
       .find((p) => existsSync(p));
-    let rendered: Awaited<ReturnType<typeof renderPdfFirstPageToPreview>>;
+    if (shots.length > 0 && singleShot) {
+      throw new Error("截图源二选一：多页用 previews/shot_1.png、shot_2.png…（连续编号），单页用 previews/first_page.png/.jpg");
+    }
+    if (shots.length > DRAWING_PREVIEW.maxPages) {
+      throw new Error(`截图共 ${shots.length} 张，超过单资源预览页数上限 ${DRAWING_PREVIEW.maxPages}`);
+    }
+    let renderedPages: DrawingPreview[];
     let source: string;
     if (existsSync(pdfPath)) {
-      rendered = await renderPdfFirstPageToPreview(readFileSync(pdfPath));
-      source = "previews/drawing.pdf 第 1 页";
-    } else if (shotPath) {
-      const data = readFileSync(shotPath);
-      rendered = await screenshotToPreview(data, shotPath.endsWith(".png") ? "image/png" : "image/jpeg");
-      source = path.basename(shotPath);
+      renderedPages = await renderPdfPagesToPreviews(readFileSync(pdfPath));
+      source = `previews/drawing.pdf（${renderedPages.length} 页）`;
+    } else if (shots.length > 0) {
+      renderedPages = [];
+      for (const shot of shots) {
+        const data = readFileSync(shot.full);
+        renderedPages.push(
+          await screenshotToPreview(data, shot.full.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg"),
+        );
+      }
+      source = `${shots.length} 张截图（${shots.map((s) => path.basename(s.full)).join("、")}）`;
+    } else if (singleShot) {
+      const data = readFileSync(singleShot);
+      renderedPages = [
+        await screenshotToPreview(data, singleShot.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg"),
+      ];
+      source = path.basename(singleShot);
     } else {
-      throw new Error("2D 资源缺少预览源：请提供真实 CAD 打印的 previews/drawing.pdf，或整张图纸截图 previews/first_page.png / .jpg");
+      throw new Error(
+        "2D 资源缺少预览源：请提供真实 CAD 打印的 previews/drawing.pdf，或多张截图 previews/shot_1.png…，或单张截图 previews/first_page.png / .jpg",
+      );
     }
-    const pageFile = "previews/page_1.webp";
-    writeFileSync(path.join(dir, pageFile), rendered.webp);
-    const next: NonNullable<MetaJson["previews"]> = {
-      pages: [{ file: pageFile, width: rendered.width, height: rendered.height, bytes: rendered.bytes }],
-    };
+    if (renderedPages.length > DRAWING_PREVIEW.maxPages) {
+      throw new Error(`预览共 ${renderedPages.length} 页，超过单资源预览页数上限 ${DRAWING_PREVIEW.maxPages}，请拆分图纸资源`);
+    }
+    const pages = renderedPages.map((rendered, i) => {
+      const file = `previews/page_${i + 1}.webp`;
+      writeFileSync(path.join(dir, file), rendered.webp);
+      return { file, width: rendered.width, height: rendered.height, bytes: rendered.bytes };
+    });
+    const next: NonNullable<MetaJson["previews"]> = { pages };
     if (existsSync(pdfPath)) next.pdf = "previews/drawing.pdf";
     meta.previews = next;
+    const totalBytes = pages.reduce((sum, p) => sum + p.bytes, 0);
     console.log(
-      `2D 预览已派生：${pageFile}（${rendered.width}×${rendered.height}，${rendered.bytes} B，webp q=${rendered.quality}，源：${source}）`,
+      `2D 预览已派生：${pages.length} 页 → previews/page_1..${pages.length}.webp（宽 ${DRAWING_PREVIEW.width}，合计 ${totalBytes} B，源：${source}）`,
     );
   }
   writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
@@ -171,7 +246,14 @@ async function main(): Promise<void> {
   const excludes = ["*.bundle.zip"];
   // 人工截图只作派生预览的输入，不进 bundle（bundle 内仅保留派生出的 previews/page_*.webp）
   if (meta.kind === "2d") {
-    excludes.push("previews/first_page.png", "previews/first_page.jpg", "previews/first_page.jpeg");
+    excludes.push(
+      "previews/first_page.png",
+      "previews/first_page.jpg",
+      "previews/first_page.jpeg",
+      "previews/shot_*.png",
+      "previews/shot_*.jpg",
+      "previews/shot_*.jpeg",
+    );
   }
   execFileSync("zip", ["-q", "-r", "-y", bundlePath, ".", "-x", ...excludes], { cwd: dir });
   console.log(`bundle 已生成：${bundlePath}`);
