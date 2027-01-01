@@ -346,46 +346,193 @@ export class MeshBuilder {
     return stl;
   }
 
-  /** 渲染 4 个转台视角并调用 cwebp 输出 WebP（自动按包围盒最大边自适应取景）。 */
-  renderTurntable(outDir: string, info: { min: V3; max: V3 }): void {
-    const views: Array<[number, number, string]> = [
-      [35, 36, "turntable_1"],
-      [0, 89.5, "turntable_2"],
-      [215, -40, "turntable_3"],
-      [-60, 14, "turntable_4"],
-    ];
-    for (const [azDeg, elDeg, name] of views) {
-      renderOne(this.tris, info, outDir, azDeg, elDeg, name);
-    }
+  /** 渲染 4 个 HQ 转台视角并调用 cwebp 输出 WebP（默认 1200×1200 / 2× SSAA / 主体占比 0.82）。 */
+  renderTurntable(outDir: string, info: { min: V3; max: V3 }, options?: TurntableOptions): void {
+    renderTurntableFromTriangles(this.tris, info, outDir, options);
   }
 }
 
-function renderOne(tris: Tri[], info: { min: V3; max: V3 }, outDir: string, azDeg: number, elDeg: number, name: string): void {
-  const W = 400, H = 400;
+export type TurntableTheme = "steel" | "slate" | "warm" | "white";
+
+export interface TurntableOptions {
+  /** 输出边长（正方形），默认 1200（淘宝主图推荐尺寸） */
+  size?: number;
+  /** SSAA 超采样倍数（1–4），默认 2 */
+  ssaa?: number;
+  /** 主体占画布比例（0.3–0.95）；默认 0.82（主图 75%–85%），白底图位默认 0.74（65%–80%） */
+  fill?: number;
+  /** 配色主题，默认 steel；white 为纯白底图位主题 */
+  theme?: TurntableTheme;
+  /** 白底图位开关：true 时强制背景 RGB(255,255,255)，未显式指定 fill 时自动取 0.74 */
+  whiteBackground?: boolean;
+}
+
+interface TurntablePalette {
+  base: RGB; sky: RGB; ground: RGB; bgTop: RGB; bgBottom: RGB; key: RGB; fill: RGB;
+}
+
+type RGB = [number, number, number];
+
+const TURNTABLE_THEMES: Record<TurntableTheme, TurntablePalette> = {
+  steel: {
+    base: [168, 182, 200], sky: [226, 236, 248], ground: [96, 108, 126],
+    bgTop: [250, 252, 255], bgBottom: [232, 238, 246], key: [255, 248, 238], fill: [176, 204, 240],
+  },
+  slate: {
+    base: [112, 134, 162], sky: [205, 222, 242], ground: [66, 78, 96],
+    bgTop: [248, 250, 253], bgBottom: [226, 233, 243], key: [255, 246, 232], fill: [160, 198, 240],
+  },
+  warm: {
+    base: [212, 196, 176], sky: [248, 238, 224], ground: [136, 118, 102],
+    bgTop: [253, 251, 248], bgBottom: [238, 232, 224], key: [255, 246, 220], fill: [200, 218, 245],
+  },
+  // 淘宝白底图位：纯白 RGB(255,255,255)、无文字水印，主体沿用 steel 光照保证轮廓对比
+  white: {
+    base: [168, 182, 200], sky: [226, 236, 248], ground: [96, 108, 126],
+    bgTop: [255, 255, 255], bgBottom: [255, 255, 255], key: [255, 248, 238], fill: [176, 204, 240],
+  },
+};
+
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(b: Buffer): number {
+  let c = 0xffffffff;
+  for (const byte of b) c = CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+
+function encodePng(W: number, H: number, rgb: Uint8Array): Buffer {
+  const raw = Buffer.alloc(H * (1 + W * 3));
+  for (let y = 0; y < H; y++) {
+    const rs = y * (1 + W * 3);
+    raw[rs] = 0;
+    for (let x = 0; x < W; x++) {
+      const s = (y * W + x) * 3, d = rs + 1 + x * 3;
+      raw[d] = rgb[s]!; raw[d + 1] = rgb[s + 1]!; raw[d + 2] = rgb[s + 2]!;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4);
+  ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlib.deflateSync(raw, { level: 6 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function resolveTurntableOptions(options: TurntableOptions): {
+  size: number; ssaa: number; fill: number; palette: TurntablePalette;
+} {
+  const size = options.size ?? 1200;
+  const ssaa = options.ssaa ?? 2;
+  const themeName = options.theme ?? "steel";
+  const palette = TURNTABLE_THEMES[themeName];
+  if (!palette) throw new Error(`未知转台主题：${themeName}`);
+  if (!Number.isInteger(size) || size < 100 || size > 2400) throw new Error(`转台输出尺寸须为 100–2400 整数（当前 ${size}）`);
+  if (!Number.isInteger(ssaa) || ssaa < 1 || ssaa > 4) throw new Error(`SSAA 倍数须为 1–4 整数（当前 ${ssaa}）`);
+  const white = options.whiteBackground === true || themeName === "white";
+  const fill = options.fill ?? (white ? 0.74 : 0.82);
+  if (!Number.isFinite(fill) || fill <= 0.3 || fill > 0.95) throw new Error(`主体占比 fill 须在 (0.3, 0.95]（当前 ${fill}）`);
+  return {
+    size, ssaa, fill,
+    palette: white ? { ...palette, bgTop: [255, 255, 255], bgBottom: [255, 255, 255] } : palette,
+  };
+}
+
+/** 从三角网格直接渲染 4 个 HQ 转台视角（供 MeshBuilder 与外部 STL 网格复用）。 */
+export function renderTurntableFromTriangles(
+  tris: Tri[],
+  info: { min: V3; max: V3 },
+  outDir: string,
+  options: TurntableOptions = {},
+): void {
+  const { size, ssaa, fill, palette } = resolveTurntableOptions(options);
+  const views: Array<[number, number, string]> = [
+    [35, 36, "turntable_1"],
+    [0, 89.5, "turntable_2"],
+    [215, -40, "turntable_3"],
+    [-60, 14, "turntable_4"],
+  ];
+  for (const [azDeg, elDeg, name] of views) {
+    renderOne(tris, info, outDir, azDeg, elDeg, name, size, ssaa, fill, palette);
+  }
+}
+
+function dot(a: V3, b: V3): number { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function norm(v: V3): V3 { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+function clamp(v: number): number { return Math.max(0, Math.min(255, Math.round(v))); }
+
+function renderOne(
+  tris: Tri[], info: { min: V3; max: V3 }, outDir: string,
+  azDeg: number, elDeg: number, name: string,
+  W: number, S: number, fillRatio: number, theme: TurntablePalette,
+): void {
+  const H = W, SW = W * S, SH = H * S;
   const az = (azDeg * Math.PI) / 180, el = (elDeg * Math.PI) / 180;
   const dir: V3 = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
   const right: V3 = [-Math.sin(az), Math.cos(az), 0];
-  const up: V3 = [dir[1] * right[2] - dir[2] * right[1], dir[2] * right[0] - dir[0] * right[2], dir[0] * right[1] - dir[1] * right[0]];
-  const span = Math.max(info.max[0] - info.min[0], info.max[1] - info.min[1], info.max[2] - info.min[2], 1);
-  const scale = 250 / span; // 斜角投影对角线约为边长 1.41 倍，预留约 12% 边距防裁边
+  const up: V3 = [
+    dir[1] * right[2] - dir[2] * right[1],
+    dir[2] * right[0] - dir[0] * right[2],
+    dir[0] * right[1] - dir[1] * right[0],
+  ];
   const cx = (info.min[0] + info.max[0]) / 2, cy = (info.min[1] + info.max[1]) / 2, cz = (info.min[2] + info.max[2]) / 2;
+  // 第一遍：按相机正交基求实际投影包围盒，保证每个视角主体占比一致且不裁切
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  for (const tri of tris) for (const p of tri) {
+    const x = p[0] - cx, y = p[1] - cy, z = p[2] - cz;
+    const u = x * right[0] + y * right[1] + z * right[2];
+    const v = x * up[0] + y * up[1] + z * up[2];
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+    if (v < vMin) vMin = v;
+    if (v > vMax) vMax = v;
+  }
+  const maxProj = Math.max(uMax - uMin, vMax - vMin, 1e-6);
+  const scale = ((W * fillRatio) / maxProj) * S;
+  const uc = (uMin + uMax) / 2, vc = (vMin + vMax) / 2;
   const project = (p: V3): [number, number, number] => {
     const x = p[0] - cx, y = p[1] - cy, z = p[2] - cz;
-    return [W / 2 + (x * right[0] + y * right[1] + z * right[2]) * scale,
-            H / 2 - (x * up[0] + y * up[1] + z * up[2]) * scale,
-            x * dir[0] + y * dir[1] + z * dir[2]];
+    return [
+      SW / 2 + (x * right[0] + y * right[1] + z * right[2] - uc) * scale,
+      SH / 2 - (x * up[0] + y * up[1] + z * up[2] - vc) * scale,
+      x * dir[0] + y * dir[1] + z * dir[2],
+    ];
   };
 
-  const buf = new Uint8Array(W * H * 3);
-  const zbuf = new Float64Array(W * H).fill(-Infinity);
-  for (let i = 0; i < W * H; i++) { buf[i * 3] = 246; buf[i * 3 + 1] = 248; buf[i * 3 + 2] = 251; }
+  const buf = new Float32Array(SW * SH * 3);
+  const zbuf = new Float64Array(SW * SH).fill(-Infinity);
+  for (let y = 0; y < SH; y++) {
+    const t = y / (SH - 1);
+    const r = theme.bgTop[0] + (theme.bgBottom[0] - theme.bgTop[0]) * t;
+    const g = theme.bgTop[1] + (theme.bgBottom[1] - theme.bgTop[1]) * t;
+    const b = theme.bgTop[2] + (theme.bgBottom[2] - theme.bgTop[2]) * t;
+    for (let x = 0; x < SW; x++) {
+      const i = (y * SW + x) * 3;
+      buf[i] = r; buf[i + 1] = g; buf[i + 2] = b;
+    }
+  }
 
-  const lights: Array<{ d: V3; w: number }> = [{ d: [0.35, 0.45, 0.82], w: 0.72 }, { d: [-0.6, -0.35, 0.72], w: 0.28 }];
-  const toCam = (v: V3): V3 => [
-    v[0] * right[0] + v[1] * right[1] + v[2] * right[2],
-    v[0] * up[0] + v[1] * up[1] + v[2] * up[2],
-    v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2],
-  ];
+  const key = norm([0.42, 0.48, 0.82]);
+  const fill = norm([-0.62, -0.38, 0.68]);
+  const rim = norm([-0.25, 0.55, -0.35]);
+  const keyC = theme.key.map((v) => v / 255) as V3;
+  const fillC = theme.fill.map((v) => v / 255) as V3;
+  const skyC = theme.sky.map((v) => v / 255) as V3;
+  const groundC = theme.ground.map((v) => v / 255) as V3;
 
   for (const [a, b, c] of tris) {
     const pa = project(a), pb = project(b), pc = project(c);
@@ -397,77 +544,88 @@ function renderOne(tris: Tri[], info: { min: V3; max: V3 }, outDir: string, azDe
       (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
     ];
     const nl = Math.hypot(nWorld[0], nWorld[1], nWorld[2]) || 1;
-    const nc = toCam([nWorld[0] / nl, nWorld[1] / nl, nWorld[2] / nl]);
-    if (nc[2] <= 0.001) continue;
+    const n: V3 = [
+      (nWorld[0] * right[0] + nWorld[1] * right[1] + nWorld[2] * right[2]) / nl,
+      (nWorld[0] * up[0] + nWorld[1] * up[1] + nWorld[2] * up[2]) / nl,
+      (nWorld[0] * dir[0] + nWorld[1] * dir[1] + nWorld[2] * dir[2]) / nl,
+    ];
+    if (n[2] <= 0.001) continue;
 
-    let lum = 0.14;
-    for (const l of lights) {
-      const ll = Math.hypot(l.d[0], l.d[1], l.d[2]);
-      const ndotl = Math.max(0, (nc[0] * l.d[0] + nc[1] * l.d[1] + nc[2] * l.d[2]) / (ll * Math.hypot(l.d[0], l.d[1], l.d[2])));
-      lum += l.w * ndotl;
-    }
-    lum = Math.min(1.15, lum);
-    const r = Math.round(Math.min(255, 188 * lum)), g = Math.round(Math.min(255, 198 * lum)), bl = Math.round(Math.min(255, 212 * lum));
+    // 半球环境光（按世界法线 z 插值天空/地面色）
+    const hemi = (nWorld[2] / nl + 1) * 0.5;
+    const kd = Math.max(0, dot(n, key)) * 0.78;
+    const fd = Math.max(0, dot(n, fill)) * 0.28;
+    const rd = Math.max(0, dot(n, rim)) * 0.20;
+    const shade = 0.14 + 0.22 * hemi + 0.62 * kd + 0.20 * fd + 0.14 * rd;
+    const cr = theme.base[0] * shade, cg = theme.base[1] * shade, cb = theme.base[2] * shade;
+    const r = cr * (0.62 * keyC[0] + 0.24 * skyC[0] + 0.14 * fillC[0]) + 10 * kd * keyC[0] + 8 * rd;
+    const g = cg * (0.62 * keyC[1] + 0.24 * skyC[1] + 0.14 * fillC[1]) + 10 * kd * keyC[1] + 8 * rd;
+    const bl = cb * (0.62 * keyC[2] + 0.24 * skyC[2] + 0.14 * fillC[2]) + 10 * kd * keyC[2] + 10 * rd;
+    const gr = (1 - hemi) * groundC[0] * 0.10 * theme.base[0];
+    const gg = (1 - hemi) * groundC[1] * 0.10 * theme.base[1];
+    const gb = (1 - hemi) * groundC[2] * 0.10 * theme.base[2];
+    const col: RGB = [r + gr, g + gg, bl + gb];
 
     const minX = Math.max(0, Math.floor(Math.min(pa[0], pb[0], pc[0])));
-    const maxX = Math.min(W - 1, Math.ceil(Math.max(pa[0], pb[0], pc[0])));
+    const maxX = Math.min(SW - 1, Math.ceil(Math.max(pa[0], pb[0], pc[0])));
     const minY = Math.max(0, Math.floor(Math.min(pa[1], pb[1], pc[1])));
-    const maxY = Math.min(H - 1, Math.ceil(Math.max(pa[1], pb[1], pc[1])));
+    const maxY = Math.min(SH - 1, Math.ceil(Math.max(pa[1], pb[1], pc[1])));
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
-        const px = x + 0.5, py = y + 0.5;
-        const w0 = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
-        const w1 = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
+        const px = x + 0.5, py2 = y + 0.5;
+        const w0 = ((pb[0] - px) * (pc[1] - py2) - (pb[1] - py2) * (pc[0] - px)) / area;
+        const w1 = ((pc[0] - px) * (pa[1] - py2) - (pc[1] - py2) * (pa[0] - px)) / area;
         const w2 = 1 - w0 - w1;
         if (w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5) continue;
         const z = w0 * pa[2] + w1 * pb[2] + w2 * pc[2];
-        const idx = y * W + x;
+        const idx = y * SW + x;
         if (z > zbuf[idx]!) {
           zbuf[idx] = z;
-          buf[idx * 3] = r; buf[idx * 3 + 1] = g; buf[idx * 3 + 2] = bl;
+          buf[idx * 3] = col[0]; buf[idx * 3 + 1] = col[1]; buf[idx * 3 + 2] = col[2];
         }
       }
     }
   }
 
-  const crcTable = new Uint32Array(256).map((_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    return c >>> 0;
-  });
-  const crc32 = (b: Buffer) => {
-    let c = 0xffffffff;
-    for (const byte of b) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
-    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
-    return Buffer.concat([len, td, crc]);
-  };
-  const raw = Buffer.alloc(H * (1 + W * 3));
+  // box 下采样到 W×H，并记录每像素最近深度用于折边描线
+  const out = new Uint8Array(W * H * 3);
+  const zout = new Float32Array(W * H).fill(Infinity);
   for (let y = 0; y < H; y++) {
-    const rowStart = y * (1 + W * 3);
-    raw[rowStart] = 0;
     for (let x = 0; x < W; x++) {
-      const s = (y * W + x) * 3, d = rowStart + 1 + x * 3;
-      raw[d] = buf[s]!; raw[d + 1] = buf[s + 1]!; raw[d + 2] = buf[s + 2]!;
+      let r = 0, g = 0, b = 0, zmin = -Infinity;
+      for (let dy = 0; dy < S; dy++) {
+        for (let dx = 0; dx < S; dx++) {
+          const idx = (y * S + dy) * SW + x * S + dx;
+          const i = idx * 3;
+          r += buf[i]!; g += buf[i + 1]!; b += buf[i + 2]!;
+          if (zbuf[idx]! > zmin) zmin = zbuf[idx]!;
+        }
+      }
+      const n = S * S, o = (y * W + x) * 3;
+      out[o] = clamp(r / n); out[o + 1] = clamp(g / n); out[o + 2] = clamp(b / n);
+      zout[y * W + x] = zmin;
     }
   }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4);
-  ihdr[8] = 8; ihdr[9] = 2;
-  const png = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", zlib.deflateSync(raw, { level: 6 })),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+  // 深度不连续处压暗（轮廓/折边增强），阈值约为 1.5 个输出像素对应的世界距离
+  const edgeZ = (maxProj / (W * fillRatio)) * 1.5;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x, z = zout[idx]!;
+      if (z === -Infinity) continue;
+      const zr = x + 1 < W ? zout[idx + 1]! : -Infinity;
+      const zd = y + 1 < H ? zout[idx + W]! : -Infinity;
+      if ((zr !== -Infinity && Math.abs(z - zr) > edgeZ) || (zd !== -Infinity && Math.abs(z - zd) > edgeZ)) {
+        const o = idx * 3;
+        out[o] = clamp(out[o]! * 0.72);
+        out[o + 1] = clamp(out[o + 1]! * 0.72);
+        out[o + 2] = clamp(out[o + 2]! * 0.74);
+      }
+    }
+  }
   mkdirSync(outDir, { recursive: true });
   const tmpPng = path.join(outDir, `${name}.png`);
   const outWebp = path.join(outDir, `${name}.webp`);
-  writeFileSync(tmpPng, png);
-  execFileSync("cwebp", ["-quiet", "-q", "85", tmpPng, "-o", outWebp]);
+  writeFileSync(tmpPng, encodePng(W, H, out));
+  execFileSync("cwebp", ["-quiet", "-q", "88", tmpPng, "-o", outWebp]);
   rmSync(tmpPng);
 }

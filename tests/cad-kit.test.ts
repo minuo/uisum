@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { MeshBuilder, circle, polygon, revolvedRingVolumeMm3 } from "../src/lib/cad-kit";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { MeshBuilder, circle, polygon, revolvedRingVolumeMm3, renderTurntableFromTriangles } from "../src/lib/cad-kit";
 import { isValidSubjectId } from "../src/lib/subject";
 import { signUrl } from "../src/lib/storage";
 
@@ -81,5 +85,109 @@ describe("身份与 URL 安全契约", () => {
     expect(r.url).toContain("/preview/preview/ab/cdef.webp");
     expect(r.url).not.toContain("sig=");
     expect(r.url).not.toContain("exp=");
+  });
+});
+
+/** 用 dwebp 解码 WebP → P6 PPM，返回宽高与 RGB 字节，供像素级断言。 */
+function decodeWebp(file: string): { width: number; height: number; data: Buffer } {
+  const ppm = execFileSync("dwebp", [file, "-ppm", "-o", "-"], {
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  const isSpace = (c: number): boolean => c === 9 || c === 10 || c === 11 || c === 12 || c === 13 || c === 32;
+  let pos = 0;
+  const tokens: string[] = [];
+  while (tokens.length < 4) {
+    while (pos < ppm.length && isSpace(ppm[pos]!)) pos++;
+    const start = pos;
+    while (pos < ppm.length && !isSpace(ppm[pos]!)) pos++;
+    tokens.push(ppm.subarray(start, pos).toString("ascii"));
+    pos++;
+  }
+  if (tokens[0] !== "P6") throw new Error(`非 P6 PPM：${tokens[0]}`);
+  return { width: Number(tokens[1]), height: Number(tokens[2]), data: ppm.subarray(pos) };
+}
+
+/** 统计与预期背景色不同的主体像素包围盒占画布比例（WebP 有损压缩容差 6）。 */
+function subjectFillRatio(
+  img: { width: number; height: number; data: Buffer },
+  bgAt: (y: number) => [number, number, number],
+): number {
+  let minX = img.width, maxX = -1, minY = img.height, maxY = -1;
+  for (let y = 0; y < img.height; y++) {
+    const bg = bgAt(y);
+    for (let x = 0; x < img.width; x++) {
+      const i = (y * img.width + x) * 3;
+      if (Math.abs(img.data[i]! - bg[0]) <= 6 &&
+          Math.abs(img.data[i + 1]! - bg[1]) <= 6 &&
+          Math.abs(img.data[i + 2]! - bg[2]) <= 6) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return Math.max((maxX - minX + 1) / img.width, (maxY - minY + 1) / img.height);
+}
+
+describe("HQ 转台渲染与白底图位开关", () => {
+  const cube = (): MeshBuilder => {
+    const m = new MeshBuilder();
+    m.addPrism(polygon([[-10, -10], [10, -10], [10, 10], [-10, 10]]), [], 0, 20);
+    return m;
+  };
+  const tmpDirs: string[] = [];
+  const makeDir = (): string => {
+    const d = mkdtempSync(path.join(os.tmpdir(), "uisum-turntable-"));
+    tmpDirs.push(d);
+    return d;
+  };
+  afterAll(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true }); });
+
+  it("旧 2 参数签名兼容：4 张 1200×1200 WebP 且默认主体占比 0.82", () => {
+    const m = cube();
+    const info = m.inspect();
+    const dir = makeDir();
+    m.renderTurntable(dir, info);
+    expect(readdirSync(dir).sort()).toEqual(["turntable_1.webp", "turntable_2.webp", "turntable_3.webp", "turntable_4.webp"]);
+    const img = decodeWebp(path.join(dir, "turntable_2.webp"));
+    expect(img.width).toBe(1200);
+    expect(img.height).toBe(1200);
+    // steel 渐变背景：bgTop [250,252,255] → bgBottom [232,238,246]
+    const fill = subjectFillRatio(img, (y) => {
+      const t = y / (img.height - 1);
+      return [250 - 18 * t, 252 - 14 * t, 255 - 9 * t];
+    });
+    expect(fill).toBeGreaterThan(0.78);
+    expect(fill).toBeLessThan(0.86);
+    expect([img.data[0]!, img.data[1]!, img.data[2]!]).not.toEqual([255, 255, 255]);
+  });
+
+  it("white 主题与 whiteBackground 开关输出纯白背景并按白底图位占比 0.74 取景", () => {
+    const m = cube();
+    const info = m.inspect();
+    for (const opts of [
+      { size: 300, ssaa: 1, theme: "white" as const },
+      { size: 300, ssaa: 1, theme: "slate" as const, whiteBackground: true },
+    ]) {
+      const dir = makeDir();
+      renderTurntableFromTriangles(m.tris, info, dir, opts);
+      const img = decodeWebp(path.join(dir, "turntable_2.webp"));
+      expect(img.width).toBe(300);
+      expect([img.data[0]!, img.data[1]!, img.data[2]!]).toEqual([255, 255, 255]);
+      const fill = subjectFillRatio(img, () => [255, 255, 255]);
+      expect(fill).toBeGreaterThan(0.70);
+      expect(fill).toBeLessThan(0.78);
+    }
+  });
+
+  it("非法渲染参数明确拒绝", () => {
+    const m = cube();
+    const info = m.inspect();
+    const dir = makeDir();
+    expect(() => renderTurntableFromTriangles(m.tris, info, dir, { size: 50 })).toThrow(/输出尺寸/);
+    expect(() => renderTurntableFromTriangles(m.tris, info, dir, { ssaa: 5 })).toThrow(/SSAA/);
+    expect(() => renderTurntableFromTriangles(m.tris, info, dir, { fill: 0.99 })).toThrow(/主体占比/);
+    expect(() => renderTurntableFromTriangles(m.tris, info, dir, { theme: "unknown" as never })).toThrow(/未知转台主题/);
   });
 });
