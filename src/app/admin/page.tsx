@@ -1373,7 +1373,7 @@ export default function AdminPage() {
                   <label>类型</label>
                   <select value={kind} onChange={(e) => setKind(e.target.value as "3d" | "2d")}>
                     <option value="3d">3D 模型（4 张转台 WebP 必要）</option>
-                    <option value="2d">2D 图纸（PDF + 低分辨率首屏图必要）</option>
+                    <option value="2d">2D 图纸（DWG/ZIP 下载 + 预览页必要，PDF 可选）</option>
                   </select>
                 </div>
                 <div className="adm-field">
