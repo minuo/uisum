@@ -1709,20 +1709,21 @@ export function buildSpringMeta(
   };
 }
 
-// ===== GB/T 12221《金属阀门 结构长度》法兰连接闸阀/截止阀数据段（R2-H 前置核准，暂仅数据，建模下轮接入生成管线）=====
+// ===== GB/T 12221-2025《金属阀门 结构长度》法兰连接闸阀/截止阀数据段（R2-H，2025 正式版口径核准落码，建模下轮接入生成管线）=====
 
 export type ValveKind = "gate" | "globe";
-export type ValveSeries = "short" | "long";
-export type ValvePn = 16 | 25 | 40;
+/** 结构长度基本系列代号（GB/T 12221-2025 表 1 基本系列，直接以代号入 slug 与规格标签） */
+export type ValveSeries = "s1" | "s3" | "s14" | "s15" | "s26" | "s125";
+export type ValvePn = 10 | 16 | 25 | 40;
 
 export interface ValveCatalogRow {
   /** 阀类：gate 闸阀 / globe 截止阀（直通式） */
   kind: ValveKind;
   /** 公称尺寸 DN */
   dn: number;
-  /** 公称压力档（与库内 HG/T 20592 法兰供给对齐：PN16/PN25/PN40） */
+  /** 公称压力档（与库内 HG/T 20592 法兰供给对齐：PN10/PN16/PN25/PN40） */
   pn: ValvePn;
-  /** 结构长度系列：short 短系列 / long 长系列（闸阀 PN40 档「4」列仅一套，series 固定 short；截止阀 PN40 属「2.5~5.0」档，短/长均有） */
+  /** 基本系列代号：闸阀 PN6~16 用 s3（短）/s14（中）/s15（长），PN25~40 用 s15/s26；截止阀用 s1（长）/s14（短）/s125（DN100 起） */
   series: ValveSeries;
   /** 结构长度（face-to-face，两端面间距），mm */
   l: number;
@@ -1736,34 +1737,52 @@ export interface ValveFamily {
 }
 
 /**
- * GB/T 12221 结构长度数据核准口径（2027-01-01）：
- * - 现行有效版本为 GB/T 12221-2025（2025-10-31 发布、2026-05-01 实施，全部代替 GB/T 12221-2005；全国标准信息公共服务平台官方条目确认）。
- * - 表值核准自 2005 版标准原文全文转录 PDF（syswgw 与 valve-platform 两镜像）↔ book118 Excel 整理版 ↔ yingdufm 转载，
- *   四个独立来源逐值交叉一致；另与 2026 年工程实践资料（Z41H PN16 DN50=178、DN100=229 mm）吻合，
- *   佐证短系列数值在 2025 版下延续有效。
- * - 2025 版差异解读（中国泵阀网）：表值与 2005 版对应系列基本一致，改动集中在表格组织方式、磅级体系与新增形位公差；
- *   >DN600 法兰直通截止阀删除（本库只到 DN300，不受影响）。
- * - 开放项（建模上架前必须闭环）：获取 GB/T 12221-2025 原文 PDF 对拟上架档位逐值复核并确认新版表号。
- * 压力档映射（2005 版表头为 PN/MPa 数值）：闸阀「1.0~2.5」档覆盖 PN16/PN25（短、长两系列），「4」档即 PN40；
- * 截止阀「1.0~2.0」档即 PN16，「2.5~5.0」档覆盖 PN25/PN40（两档长系列数值相同）。
- * 10.0 MPa 及以上档超出库内法兰供给范围，不收录。
+ * GB/T 12221-2025 结构长度数据核准口径（2027-01-01，准确性优先逐源交叉）：
+ * - 现行有效版本 GB/T 12221-2025（2025-10-31 发布、2026-05-01 实施，全部代替 2005 版；修改采用 ISO 5752:2021；
+ *   全国标准信息公共服务平台 std.samr.gov.cn 官方条目确认）。
+ * - 正式版表号映射（bzchaxun 正式版目录页 + ima.qq.com 正式版表 4 转载双重确认）：
+ *   表 4 = 法兰连接闸阀（PN 系列）、表 11 = 法兰连接 T 型和 Y 型截止阀（PN 系列）；
+ *   表 1~3 为基本系列总表（系列 1~24、25~71、91~132），表 4~18 为阀类表。
+ * - 表值来源（三源交叉）：
+ *   ① GB/T 12221-202X 送审稿全文 PDF（fmbz.com 直链下载，39 页有文字层，已归档 .data/standards/）——表 2 闸阀 PN、
+ *      表 11 截止阀 PN 及表 1 基本系列全文逐值解析；
+ *   ② ima.qq.com 石化标准合集转载的 2025 正式版表 4（DN10~125 可见部分）与送审稿表 2 逐值比对：PN6~16 三列
+ *      （系列 3/14/15）完全一致；PN25/40 列的系列 15 正式版为基本系列 15 真值（270/280/300/325，DN65/80/100/125），
+ *      送审稿该列误填系列 26 值（290/310/350/400）——按正式版口径落码（与基本系列 15 定义一致）；
+ *   ③ zgbfw 差异解读（依据两版原文）：表 4~18 尺寸与旧版对应系列基本一致，改动集中在组织方式；
+ *      2026 年工程实践（Z41H PN16 DN50=178/DN100=229、J41H 长系列 230/290/310/350/400/480/600/730/850）佐证。
+ * - DN150~300 行取值依据：各列值即对应基本系列（表 1 全文解析：系列 3 = 102/108/…/356、系列 14 = 115/…/270、
+ *   系列 15 = DN25 起 120/140/240/…/500、系列 26 = DN40 起 240/250/290/…/750、系列 1 = 130/130/…/850、
+ *   系列 125 = DN100 起 300/…/500），送审稿表 2/表 11 的 DN10~125 行与上述系列定义逐值吻合。
+ * - 与 2005 版（v1.25 曾落码口径）的实质差异（2025 版为准，2005 专属口径已删除）：
+ *   闸阀 PN25/40 不再沿用系列 3 短系列与 2005「4」档（140/152/…/502），改为系列 15（长）+ 系列 26（240/250/290/…/750）；
+ *   截止阀 2005 版短系列（108/117/…/698 与 152/178/…/711）不再出现，PN10/16 短系列改用系列 14（115/…/270，DN10 起有值），
+ *   PN25/40 增加系列 125（DN100 起）；闸阀/截止阀长系列（系列 15/1）数值与 2005 版完全一致。
+ * - PN10 与 PN16（闸阀 PN6/10/16、截止阀 PN10/16）在标准中同列同值，库内有 PN10 法兰供给（HG/T 20592），一并收录。
+ * - PN63 及以上、Class 系列、角式截止阀、止回阀超出库内法兰供给范围，不收录。
  */
 
 const VALVE_GATE_DN = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300] as const;
-/** 闸阀「1.0~2.5」档短系列（基本系列 3），PN16/PN25 共用 */
-const VALVE_GATE_SHORT = [108, 117, 127, 140, 165, 178, 190, 203, 229, 254, 267, 292, 330, 356] as const;
-/** 闸阀「1.0~2.5」档长系列（基本系列 15），仅 DN40 起有值，PN16/PN25 共用 */
-const VALVE_GATE_LONG = [null, null, null, null, 240, 250, 270, 280, 300, 325, 350, 400, 450, 500] as const;
-/** 闸阀「4」档（基本系列 4/19），即 PN40 */
-const VALVE_GATE_PN40 = [140, 152, 165, 178, 190, 216, 241, 283, 305, 381, 403, 419, 457, 502] as const;
+/** 基本系列 3：闸阀 PN6/10/16 短系列（DN15~300） */
+const GATE_S3 = [108, 117, 127, 140, 165, 178, 190, 203, 229, 254, 267, 292, 330, 356] as const;
+/** 基本系列 14：闸阀 PN6/10/16 中系列（DN15~300 全档有值） */
+const GATE_S14 = [115, 120, 125, 130, 140, 150, 170, 180, 190, 200, 210, 230, 250, 270] as const;
+/** 基本系列 15：闸阀长系列，DN15/20 无值；PN6~16 从 DN25 起（120/140） */
+const GATE_S15 = [null, null, 120, 140, 240, 250, 270, 280, 300, 325, 350, 400, 450, 500] as const;
+/** 基本系列 15 的 PN25/40 列：仅 DN40 起有值（240…500，与 PN6~16 的 DN40 起值相同） */
+const GATE_S15_2540 = [null, null, null, null, 240, 250, 270, 280, 300, 325, 350, 400, 450, 500] as const;
+/** 基本系列 26：闸阀 PN25/40 第二列（加长），仅 DN40 起有值 */
+const GATE_S26 = [null, null, null, null, 240, 250, 290, 310, 350, 400, 450, 550, 650, 750] as const;
 
 const VALVE_GLOBE_DN = [10, 15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300] as const;
-/** 截止阀（直通式）「1.0~2.0」档短系列，即 PN16；DN10 无短系列 */
-const VALVE_GLOBE_PN16_SHORT = [null, 108, 117, 127, 140, 165, 203, 216, 241, 292, 330, 356, 495, 622, 698] as const;
-/** 截止阀（直通式）「2.5~5.0」档短系列，PN25/PN40 共用；DN10 无短系列 */
-const VALVE_GLOBE_PN25_SHORT = [null, 152, 178, 216, 229, 241, 267, 292, 318, 356, 400, 444, 533, 622, 711] as const;
-/** 截止阀（直通式）长系列：「1.0~2.0」与「2.5~5.0」两档数值相同，PN16/PN25/PN40 共用 */
-const VALVE_GLOBE_LONG = [130, 130, 150, 160, 180, 200, 230, 290, 310, 350, 400, 480, 600, 730, 850] as const;
+/** 基本系列 1：截止阀长系列（DN10~300 全档），PN10~PN40 四档共用同值 */
+const GLOBE_S1 = [130, 130, 150, 160, 180, 200, 230, 290, 310, 350, 400, 480, 600, 730, 850] as const;
+/** 基本系列 14：截止阀短系列，PN10/16 全档（DN10 起有值） */
+const GLOBE_S14 = [115, 115, 120, 125, 130, 140, 150, 170, 180, 190, 200, 210, 230, 250, 270] as const;
+/** 基本系列 14 的截止阀 PN25/40 列：仅 DN100 起有值（190/200/210/230/250/270） */
+const GLOBE_S14_2540 = [null, null, null, null, null, null, null, null, null, 190, 200, 210, 230, 250, 270] as const;
+/** 基本系列 125：截止阀 PN25/40 高压系列，仅 DN100 起有值 */
+const GLOBE_S125 = [null, null, null, null, null, null, null, null, null, 300, 325, 350, 400, 450, 500] as const;
 
 const valveRow = (kind: ValveKind, dn: number, pn: ValvePn, series: ValveSeries, l: number): ValveCatalogRow => ({
   kind,
@@ -1773,56 +1792,90 @@ const valveRow = (kind: ValveKind, dn: number, pn: ValvePn, series: ValveSeries,
   l,
 });
 
+const gateRow = (pn: ValvePn, series: ValveSeries, arr: readonly (number | null)[]) =>
+  VALVE_GATE_DN.flatMap((dn, i) => (arr[i] == null ? [] : [valveRow("gate", dn, pn, series, arr[i] as number)]));
+const globeRow = (pn: ValvePn, series: ValveSeries, arr: readonly (number | null)[]) =>
+  VALVE_GLOBE_DN.flatMap((dn, i) => (arr[i] == null ? [] : [valveRow("globe", dn, pn, series, arr[i] as number)]));
+
 export const GATE_VALVE_FAMILY_12221: ValveFamily = {
   id: "valve-12221-gate",
   standardCode: "GB/T 12221-2025",
-  tableRef: "GB/T 12221 法兰连接闸阀结构长度表（2005 版表 7；2025 版对应系列数值沿用）",
+  tableRef: "GB/T 12221-2025 表 4 法兰连接闸阀结构长度（PN 系列）",
   rows: [
-    ...VALVE_GATE_DN.map((dn, i) => valveRow("gate", dn, 16, "short", VALVE_GATE_SHORT[i]!)),
-    ...VALVE_GATE_DN.map((dn, i) => valveRow("gate", dn, 25, "short", VALVE_GATE_SHORT[i]!)),
-    ...VALVE_GATE_DN.flatMap((dn, i) => (VALVE_GATE_LONG[i] == null ? [] : [valveRow("gate", dn, 16, "long", VALVE_GATE_LONG[i] as number)])),
-    ...VALVE_GATE_DN.flatMap((dn, i) => (VALVE_GATE_LONG[i] == null ? [] : [valveRow("gate", dn, 25, "long", VALVE_GATE_LONG[i] as number)])),
-    ...VALVE_GATE_DN.map((dn, i) => valveRow("gate", dn, 40, "short", VALVE_GATE_PN40[i]!)),
+    ...gateRow(10, "s3", GATE_S3),
+    ...gateRow(10, "s14", GATE_S14),
+    ...gateRow(10, "s15", GATE_S15),
+    ...gateRow(16, "s3", GATE_S3),
+    ...gateRow(16, "s14", GATE_S14),
+    ...gateRow(16, "s15", GATE_S15),
+    ...gateRow(25, "s15", GATE_S15_2540),
+    ...gateRow(25, "s26", GATE_S26),
+    ...gateRow(40, "s15", GATE_S15_2540),
+    ...gateRow(40, "s26", GATE_S26),
   ],
 };
 
 export const GLOBE_VALVE_FAMILY_12221: ValveFamily = {
   id: "valve-12221-globe",
   standardCode: "GB/T 12221-2025",
-  tableRef: "GB/T 12221 法兰连接截止阀、节流阀及止回阀结构长度表（2005 版表 14 直通式；2025 版对应系列数值沿用）",
+  tableRef: "GB/T 12221-2025 表 11 法兰连接 T 型和 Y 型截止阀结构长度（PN 系列）",
   rows: [
-    ...VALVE_GLOBE_DN.flatMap((dn, i) => (VALVE_GLOBE_PN16_SHORT[i] == null ? [] : [valveRow("globe", dn, 16, "short", VALVE_GLOBE_PN16_SHORT[i] as number)])),
-    ...VALVE_GLOBE_DN.flatMap((dn, i) => (VALVE_GLOBE_PN25_SHORT[i] == null ? [] : [valveRow("globe", dn, 25, "short", VALVE_GLOBE_PN25_SHORT[i] as number)])),
-    ...VALVE_GLOBE_DN.flatMap((dn, i) => (VALVE_GLOBE_PN25_SHORT[i] == null ? [] : [valveRow("globe", dn, 40, "short", VALVE_GLOBE_PN25_SHORT[i] as number)])),
-    ...VALVE_GLOBE_DN.map((dn, i) => valveRow("globe", dn, 16, "long", VALVE_GLOBE_LONG[i]!)),
-    ...VALVE_GLOBE_DN.map((dn, i) => valveRow("globe", dn, 25, "long", VALVE_GLOBE_LONG[i]!)),
-    ...VALVE_GLOBE_DN.map((dn, i) => valveRow("globe", dn, 40, "long", VALVE_GLOBE_LONG[i]!)),
+    ...globeRow(10, "s1", GLOBE_S1),
+    ...globeRow(10, "s14", GLOBE_S14),
+    ...globeRow(16, "s1", GLOBE_S1),
+    ...globeRow(16, "s14", GLOBE_S14),
+    ...globeRow(25, "s1", GLOBE_S1),
+    ...globeRow(25, "s14", GLOBE_S14_2540),
+    ...globeRow(25, "s125", GLOBE_S125),
+    ...globeRow(40, "s1", GLOBE_S1),
+    ...globeRow(40, "s14", GLOBE_S14_2540),
+    ...globeRow(40, "s125", GLOBE_S125),
   ],
 };
 
-/** slug 格式 gate|globe-valve-dn{dn}-pn{pn}[-short|-long]；闸阀 PN40 档仅一套结构长度，不带系列后缀（截止阀 PN40 有短/长两系列，带后缀）。 */
+/** 各阀类/压力档收录的基本系列集合（与 2025 版表 4/表 11 列结构一一对应） */
+const VALVE_SERIES_BY_PN: Record<ValveKind, Record<ValvePn, readonly ValveSeries[]>> = {
+  gate: { 10: ["s3", "s14", "s15"], 16: ["s3", "s14", "s15"], 25: ["s15", "s26"], 40: ["s15", "s26"] },
+  globe: { 10: ["s1", "s14"], 16: ["s1", "s14"], 25: ["s1", "s14", "s125"], 40: ["s1", "s14", "s125"] },
+};
+
+/** slug 格式 gate|globe-valve-dn{dn}-pn{pn}-s{系列号}，如 gate-valve-dn50-pn16-s3、globe-valve-dn100-pn40-s125。 */
 export function valveSlug(r: ValveCatalogRow): string {
   const kind = r.kind === "gate" ? "gate-valve" : "globe-valve";
-  const seriesSuffix = r.kind === "gate" && r.pn === 40 ? "" : `-${r.series}`;
-  return `${kind}-dn${r.dn}-pn${r.pn}${seriesSuffix}`;
+  return `${kind}-dn${r.dn}-pn${r.pn}-${r.series}`;
 }
 
-/** 规格标记串：法兰闸阀/法兰截止阀 DN× PN×（闸阀 PN40 单系列不标注）。 */
+/** 规格标记串：法兰闸阀/法兰截止阀 DN× PN× 系列×（中文系列语义）。 */
 export function valveSpecLabel(r: ValveCatalogRow): string {
   const kind = r.kind === "gate" ? "法兰闸阀" : "法兰截止阀";
-  const seriesSuffix = r.kind === "gate" && r.pn === 40 ? "" : r.series === "short" ? " 短系列" : " 长系列";
-  return `${kind} DN${r.dn} PN${r.pn}${seriesSuffix}`;
+  const seriesLabel: Record<ValveSeries, string> = {
+    s1: "系列1（长系列）",
+    s3: "系列3（短系列）",
+    s14: "系列14",
+    s15: "系列15（长系列）",
+    s26: "系列26（加长系列）",
+    s125: "系列125",
+  };
+  return `${kind} DN${r.dn} PN${r.pn} ${seriesLabel[r.series]}`;
 }
 
-/** 结构长度行校验：数值合法性、档位收录规则、长度与 DN 的比例合理性。 */
+/** 结构长度行校验：数值合法性、压力档/系列收录规则、DN 下限与长度比例合理性。 */
 export function validateValveRow(r: ValveCatalogRow): string[] {
   const errors: string[] = [];
   if (!Number.isInteger(r.dn) || r.dn <= 0) errors.push(`公称尺寸 DN=${r.dn} 必须为正整数`);
   if (!Number.isFinite(r.l) || r.l <= 0) errors.push(`结构长度 l=${r.l} 必须为正有限数`);
   if (errors.length > 0) return errors;
-  if (r.kind === "gate" && r.pn === 40 && r.series !== "short") errors.push("闸阀 PN40 档仅收录一套结构长度（series 固定 short）；截止阀 PN40 属「2.5~5.0」档，短/长两系列均收录");
-  if (r.kind === "gate" && r.series === "long" && r.dn < 40) errors.push(`闸阀长系列仅 DN40 起收录（DN${r.dn} 不在收录范围）`);
-  if (r.kind === "globe" && r.series === "short" && r.dn < 15) errors.push(`截止阀短系列仅 DN15 起收录（DN${r.dn} 无短系列）`);
-  if (r.l < r.dn || r.l > 15 * r.dn) errors.push(`结构长度 l=${r.l} mm 与 DN${r.dn} 比例异常（合理区间 [DN, 15·DN]）`);
+  const allowed = VALVE_SERIES_BY_PN[r.kind]?.[r.pn];
+  if (!allowed) errors.push(`阀类 ${r.kind} 不支持 PN${r.pn} 档`);
+  else if (!allowed.includes(r.series)) errors.push(`PN${r.pn} 档仅收录系列 ${allowed.join("/")}（收到 ${r.series}）`);
+  if (r.series === "s15" && r.kind === "gate") {
+    const minDn = r.pn >= 25 ? 40 : 25;
+    if (r.dn < minDn) errors.push(`闸阀系列15 长系列仅 DN${minDn} 起收录（DN${r.dn} 无值）`);
+  }
+  if (r.series === "s26" && r.dn < 40) errors.push(`系列26 仅 DN40 起收录（DN${r.dn} 无值）`);
+  if (r.series === "s125" && r.dn < 100) errors.push(`系列125 仅 DN100 起收录（DN${r.dn} 无值）`);
+  if (r.series === "s14" && r.kind === "globe" && r.pn >= 25 && r.dn < 100)
+    errors.push(`截止阀 PN${r.pn} 系列14 仅 DN100 起收录（DN${r.dn} 无值）`);
+  if (r.l < 0.5 * r.dn || r.l > 15 * r.dn) errors.push(`结构长度 l=${r.l} mm 与 DN${r.dn} 比例异常（合理区间 [0.5·DN, 15·DN]）`);
   return errors;
 }
