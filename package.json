@@ -16,6 +16,8 @@
     "db:upgrade": "tsx src/scripts/apply-migrations.ts",
     "db:local": "tsx src/scripts/local-pg.ts",
     "preprocess": "tsx src/scripts/preprocess.ts",
+    "settings:sync": "tsx src/scripts/settings-sync.ts",
+    "render:turntable": "tsx src/scripts/render-turntable.ts",
     "seed:flange": "tsx src/scripts/seed-flange-dn65.ts",
     "verify:p0": "tsx src/scripts/verify-p0.ts",
     "seed:parts": "tsx src/scripts/seed-standard-parts.ts",

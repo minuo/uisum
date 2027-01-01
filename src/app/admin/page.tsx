@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { TakedownsPanel } from "./takedowns-panel";
 import { StatsPanel } from "./stats-panel";
 import { CategoriesPanel, type AdminCategory } from "./categories-panel";
+import SettingsPanel from "./settings-panel";
 import {
   DEFAULT_ADMIN_ASSET_QUERY,
   adminPaginationWindow,
@@ -82,15 +83,16 @@ type Detail = {
 type Msg = { type: "ok" | "warn" | "err" | "info"; text: string; conflictAsset?: ExistingAssetRef | null } | null;
 type EditState = { row: AssetRow; title: string; summary: string; tags: string } | null;
 type ReasonState = { row: AssetRow; action: "reject" | "unpublish"; reason: string; replaceAfter?: boolean; keepFile?: boolean } | null;
-type AdminTab = "stats" | "assets" | "upload" | "takedowns" | "redirects" | "categories";
+type AdminTab = "stats" | "assets" | "upload" | "takedowns" | "redirects" | "categories" | "settings";
 
-const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: "chart" | "list" | "upload" | "shield" | "link" | "tree" }> = [
+const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: "chart" | "list" | "upload" | "shield" | "link" | "tree" | "settings" }> = [
   { id: "stats", label: "数据看板", icon: "chart" },
   { id: "assets", label: "资源列表", icon: "list" },
   { id: "upload", label: "上传换包", icon: "upload" },
   { id: "takedowns", label: "侵权投诉", icon: "shield" },
   { id: "redirects", label: "301 映射", icon: "link" },
   { id: "categories", label: "分类管理", icon: "tree" },
+  { id: "settings", label: "系统设置", icon: "settings" },
 ];
 
 function AdminNavIcon({ name }: { name: string }) {
@@ -108,6 +110,8 @@ function AdminNavIcon({ name }: { name: string }) {
       return <svg {...common}><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>;
     case "tree":
       return <svg {...common}><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" /><path d="M12 8v4m-6 4v-4h12v4" /></svg>;
+    case "settings":
+      return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></svg>;
     case "collapse":
       return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M17 9l-3 3 3 3" /></svg>;
     case "expand":
@@ -1549,6 +1553,8 @@ export default function AdminPage() {
             }}
             onNotify={(m) => setMsg(m)}
           />
+        ) : tab === "settings" ? (
+          <SettingsPanel onNotify={(m) => setMsg(m)} />
         ) : (
           <StatsPanel />
         )}

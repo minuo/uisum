@@ -26,6 +26,16 @@ export interface MetaJson {
   title: string;
   summary?: string;
   specs?: AssetSpecs;
+  render?: {
+    route?: "auto" | "fast" | "studio";
+    theme?: "steel" | "slate" | "warm" | "white";
+    whiteBackground?: boolean;
+    fill?: number;
+    size?: number;
+    ssaa?: number;
+    studio_samples?: number;
+    note?: string;
+  };
   kind: "3d" | "2d";
   source: { statement: string; origin: "self" | "collected"; url?: string; author?: string };
   license: { statement: string; spdx?: string; attribution_required?: boolean };

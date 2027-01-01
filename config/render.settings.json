@@ -1,0 +1,98 @@
+{
+  "version": 0,
+  "sha256": "e2219a94d077102d490259d725de7d14c084faeae7dabe1dd5ec82e82f5c3962",
+  "settings": {
+    "route": {
+      "default": "auto"
+    },
+    "fast": {
+      "size": 1200,
+      "ssaa": 2,
+      "fill": 0.82,
+      "theme": "steel",
+      "whiteBackground": false,
+      "whiteFill": 0.74
+    },
+    "studio": {
+      "size": 1200,
+      "samples": 32,
+      "fill": 0.8,
+      "primaryViews": 1,
+      "background": "gradient",
+      "denoise": true,
+      "materialMap": [
+        {
+          "name": "阀体/手柄红漆",
+          "keywords": [
+            "阀体",
+            "handle",
+            "body"
+          ],
+          "material": "paint",
+          "rgb": "#c62828"
+        },
+        {
+          "name": "密封橡胶",
+          "keywords": [
+            "橡胶",
+            "epdm",
+            "seal",
+            "gasket"
+          ],
+          "material": "rubber"
+        },
+        {
+          "name": "不锈钢板/壳体",
+          "keywords": [
+            "不锈钢",
+            "steel",
+            "板"
+          ],
+          "material": "steel"
+        },
+        {
+          "name": "镀铬阀杆/螺栓",
+          "keywords": [
+            "镀铬",
+            "阀杆",
+            "bolt",
+            "chrome"
+          ],
+          "material": "chrome"
+        },
+        {
+          "name": "铸铁底座",
+          "keywords": [
+            "铸铁",
+            "底座",
+            "cast"
+          ],
+          "material": "cast_iron"
+        }
+      ]
+    },
+    "drawing": {
+      "width": 800,
+      "maxBytes": 153600,
+      "maxPages": 40,
+      "qualityLadder": [
+        82,
+        78,
+        74,
+        70,
+        65,
+        60,
+        55,
+        50,
+        45,
+        40,
+        35,
+        30
+      ]
+    },
+    "tools": {
+      "blenderPath": "",
+      "pythonPath": ""
+    }
+  }
+}

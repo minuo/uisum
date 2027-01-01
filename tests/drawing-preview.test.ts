@@ -4,6 +4,7 @@ import {
   DRAWING_PREVIEW,
   renderPdfFirstPageToPreview,
   renderPdfPagesToPreviews,
+  resolveDrawingPreviewOptions,
   screenshotToPreview,
 } from "../src/lib/drawing-preview";
 
@@ -91,5 +92,24 @@ describe.skipIf(!hasCwebp())("2D 图纸预览派生（800 宽 / WebP / ≤150KB�
 
   it("超过单资源页数上限（40 页）直接拒绝", async () => {
     await expect(renderPdfPagesToPreviews(minimalPdf(DRAWING_PREVIEW.maxPages + 1))).rejects.toThrow(/上限 40/);
+  });
+
+  it("系统设置参数只在契约上限内收紧，越界值被夹回契约范围", () => {
+    expect(resolveDrawingPreviewOptions({ width: 600, maxBytes: 100000, maxPages: 12, qualityLadder: [78, 60] })).toEqual({
+      width: 600,
+      maxBytes: 100000,
+      maxPages: 12,
+      qualityLadder: [78, 60],
+    });
+    const clamped = resolveDrawingPreviewOptions({ width: 9999, maxBytes: 999999, maxPages: 999, qualityLadder: [95, 90, 92] });
+    expect(clamped.width).toBe(800);
+    expect(clamped.maxBytes).toBe(DRAWING_PREVIEW.maxBytes);
+    expect(clamped.maxPages).toBe(40);
+    // 非递减项被过滤后保留严格递减的 [95, 90]
+    expect(clamped.qualityLadder).toEqual([95, 90]);
+  });
+
+  it("系统设置收紧页数后按新上限拒绝", async () => {
+    await expect(renderPdfPagesToPreviews(minimalPdf(3), { maxPages: 2 })).rejects.toThrow(/上限 2/);
   });
 });

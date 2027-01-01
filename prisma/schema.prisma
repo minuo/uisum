@@ -262,3 +262,22 @@ model CreditBalance {
 
   @@map("credit_balance")
 }
+
+// 管理后台系统设置：渲染路线与参数集中配置源（由 pnpm settings:sync 下发到本地 preprocess）
+model AdminSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  updatedBy String   @default("console") @map("updated_by")
+
+  @@map("admin_settings")
+}
+
+model AdminSettingHistory {
+  id        BigInt   @id @default(autoincrement())
+  snapshot  Json
+  note      String   @default("")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("admin_settings_history")
+}

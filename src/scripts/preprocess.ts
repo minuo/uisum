@@ -13,8 +13,9 @@ import { imageSize } from "image-size";
 import { extensionOf } from "../lib/magic";
 import { validateMetaJson, type MetaJson } from "../lib/meta-schema";
 import { BUNDLE_LIMITS } from "../lib/bundle";
-import { DRAWING_PREVIEW, renderPdfPagesToPreviews, screenshotToPreview, type DrawingPreview } from "../lib/drawing-preview";
+import { renderPdfPagesToPreviews, resolveDrawingPreviewOptions, screenshotToPreview, type DrawingPreview } from "../lib/drawing-preview";
 import { inspectDrawingZip, inspectModelZip } from "../lib/drawing-archive";
+import { ADMIN_SETTINGS_EXPORT_FILE, DEFAULT_ADMIN_SETTINGS, loadLocalRenderSettings } from "../lib/render-settings";
 
 function sha256(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
@@ -75,11 +76,24 @@ function listShotSources(previewsDir: string): Array<{ full: string; n: number }
 }
 
 async function main(): Promise<void> {
-  const dir = process.argv[2];
+  const args = process.argv.slice(2);
+  const noSettings = args.includes("--no-settings");
+  const dir = args.find((a) => !a.startsWith("--"));
   if (!dir || !existsSync(dir)) {
-    console.error("用法：pnpm preprocess <asset-dir>");
+    console.error("用法：pnpm preprocess [--no-settings] <asset-dir>");
     process.exit(1);
   }
+  const localSettings = noSettings ? null : loadLocalRenderSettings();
+  const settings = localSettings?.settings ?? DEFAULT_ADMIN_SETTINGS;
+  const drawingOpts = resolveDrawingPreviewOptions(settings.drawing);
+  const settingsOrigin = localSettings
+    ? `v${localSettings.version}（${ADMIN_SETTINGS_EXPORT_FILE}）`
+    : noSettings
+      ? "--no-settings（内置默认）"
+      : `内置默认（未同步，可执行 pnpm settings:sync 拉取后台设置）`;
+  console.log(
+    `生效设置：${settingsOrigin}；默认路线 ${settings.route.default}，快速 ${settings.fast.size}px/${settings.fast.ssaa}×/fill ${settings.fast.fill}，2D ${drawingOpts.width}px/≤${drawingOpts.maxBytes}B/≤${drawingOpts.maxPages}页`,
+  );
   const slug = path.basename(path.resolve(dir));
   const metaPath = path.join(dir, "meta.json");
   const meta: MetaJson = existsSync(metaPath)
@@ -96,6 +110,9 @@ async function main(): Promise<void> {
         classification: { categories: [], tags: [] },
         previews: {},
       };
+  if (meta.render) {
+    console.log(`资源级 render 覆盖：${JSON.stringify(meta.render)}（优先级高于全局设置）`);
+  }
 
   const sourcesDir = path.join(dir, "sources");
   const sourceFiles = existsSync(sourcesDir)
@@ -201,27 +218,27 @@ async function main(): Promise<void> {
     if (shots.length > 0 && singleShot) {
       throw new Error("截图源二选一：多页用 previews/shot_1.png、shot_2.png…（连续编号），单页用 previews/first_page.png/.jpg");
     }
-    if (shots.length > DRAWING_PREVIEW.maxPages) {
-      throw new Error(`截图共 ${shots.length} 张，超过单资源预览页数上限 ${DRAWING_PREVIEW.maxPages}`);
+    if (shots.length > drawingOpts.maxPages) {
+      throw new Error(`截图共 ${shots.length} 张，超过单资源预览页数上限 ${drawingOpts.maxPages}`);
     }
     let renderedPages: DrawingPreview[];
     let source: string;
     if (existsSync(pdfPath)) {
-      renderedPages = await renderPdfPagesToPreviews(readFileSync(pdfPath));
+      renderedPages = await renderPdfPagesToPreviews(readFileSync(pdfPath), drawingOpts);
       source = `previews/drawing.pdf（${renderedPages.length} 页）`;
     } else if (shots.length > 0) {
       renderedPages = [];
       for (const shot of shots) {
         const data = readFileSync(shot.full);
         renderedPages.push(
-          await screenshotToPreview(data, shot.full.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg"),
+          await screenshotToPreview(data, shot.full.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg", drawingOpts),
         );
       }
       source = `${shots.length} 张截图（${shots.map((s) => path.basename(s.full)).join("、")}）`;
     } else if (singleShot) {
       const data = readFileSync(singleShot);
       renderedPages = [
-        await screenshotToPreview(data, singleShot.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg"),
+        await screenshotToPreview(data, singleShot.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg", drawingOpts),
       ];
       source = path.basename(singleShot);
     } else {
@@ -229,8 +246,8 @@ async function main(): Promise<void> {
         "2D 资源缺少预览源：请提供真实 CAD 打印的 previews/drawing.pdf，或多张截图 previews/shot_1.png…，或单张截图 previews/first_page.png / .jpg",
       );
     }
-    if (renderedPages.length > DRAWING_PREVIEW.maxPages) {
-      throw new Error(`预览共 ${renderedPages.length} 页，超过单资源预览页数上限 ${DRAWING_PREVIEW.maxPages}，请拆分图纸资源`);
+    if (renderedPages.length > drawingOpts.maxPages) {
+      throw new Error(`预览共 ${renderedPages.length} 页，超过单资源预览页数上限 ${drawingOpts.maxPages}，请拆分图纸资源`);
     }
     const pages = renderedPages.map((rendered, i) => {
       const file = `previews/page_${i + 1}.webp`;
@@ -242,7 +259,7 @@ async function main(): Promise<void> {
     meta.previews = next;
     const totalBytes = pages.reduce((sum, p) => sum + p.bytes, 0);
     console.log(
-      `2D 预览已派生：${pages.length} 页 → previews/page_1..${pages.length}.webp（宽 ${DRAWING_PREVIEW.width}，合计 ${totalBytes} B，源：${source}）`,
+      `2D 预览已派生：${pages.length} 页 → previews/page_1..${pages.length}.webp（宽 ${drawingOpts.width}，合计 ${totalBytes} B，源：${source}）`,
     );
   }
   writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
